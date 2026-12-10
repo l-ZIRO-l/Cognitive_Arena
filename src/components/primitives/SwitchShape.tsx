@@ -1,5 +1,5 @@
 import React from 'react';
-import type { SwitchShapeId } from '../engine/switchEngine';
+import type { SwitchShapeId } from '../../types/primitives';
 
 export const SWITCH_SHAPE_NAMES: Record<SwitchShapeId, string> = {
   0: 'Triangle',
@@ -26,7 +26,6 @@ export const SwitchShape: React.FC<SwitchShapeProps> = ({
 }) => {
   switch (shape) {
     case 0:
-      // Amber Triangle
       return (
         <svg width={size} height={size} viewBox="0 0 44 44" fill="none" className={className} aria-label="Amber triangle">
           <path
@@ -39,7 +38,6 @@ export const SwitchShape: React.FC<SwitchShapeProps> = ({
         </svg>
       );
     case 1:
-      // Coral Red Square
       return (
         <svg width={size} height={size} viewBox="0 0 44 44" fill="none" className={className} aria-label="Red square">
           <rect
@@ -55,7 +53,6 @@ export const SwitchShape: React.FC<SwitchShapeProps> = ({
         </svg>
       );
     case 2:
-      // Deep Orange Hexagon
       return (
         <svg width={size} height={size} viewBox="0 0 44 44" fill="none" className={className} aria-label="Orange hexagon">
           <path
@@ -68,7 +65,6 @@ export const SwitchShape: React.FC<SwitchShapeProps> = ({
         </svg>
       );
     case 3:
-      // Google Blue Plus
       return (
         <svg width={size} height={size} viewBox="0 0 44 44" fill="none" className={className} aria-label="Blue plus">
           <path
@@ -81,7 +77,6 @@ export const SwitchShape: React.FC<SwitchShapeProps> = ({
         </svg>
       );
     case 4:
-      // Emerald Circle
       return (
         <svg width={size} height={size} viewBox="0 0 44 44" fill="none" className={className} aria-label="Green circle">
           <circle cx="22" cy="22" r="14.5" fill="#34A853" stroke="#1E8E3E" strokeWidth="1.4" />

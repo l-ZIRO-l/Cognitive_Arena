@@ -1,5 +1,5 @@
 import React from 'react';
-import type { SymbolId } from '../engine/deductiveEngine';
+import type { SymbolId } from '../../types/primitives';
 
 export const SYMBOL_LABELS: Record<SymbolId, string> = {
   0: 'Circle',
@@ -26,7 +26,6 @@ export const DeductiveSymbol: React.FC<DeductiveSymbolProps> = ({
 }) => {
   switch (symbol) {
     case 0:
-      // Circle — Vivid Amber Yellow
       return (
         <svg
           width={size}
@@ -41,7 +40,6 @@ export const DeductiveSymbol: React.FC<DeductiveSymbolProps> = ({
         </svg>
       );
     case 1:
-      // Triangle — Crisp Vermilion Red-Orange
       return (
         <svg
           width={size}
@@ -61,7 +59,6 @@ export const DeductiveSymbol: React.FC<DeductiveSymbolProps> = ({
         </svg>
       );
     case 2:
-      // Square — Clean Google Blue
       return (
         <svg
           width={size}
@@ -84,7 +81,6 @@ export const DeductiveSymbol: React.FC<DeductiveSymbolProps> = ({
         </svg>
       );
     case 3:
-      // Plus — Sharp Emerald Green (replaces broken "add" image from reference)
       return (
         <svg
           width={size}
@@ -104,7 +100,6 @@ export const DeductiveSymbol: React.FC<DeductiveSymbolProps> = ({
         </svg>
       );
     case 4:
-      // Diamond — Distinct Royal Violet (for 5x5 Hard grids)
       return (
         <svg
           width={size}

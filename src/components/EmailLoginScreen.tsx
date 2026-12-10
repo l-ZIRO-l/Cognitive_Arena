@@ -3,8 +3,7 @@ import gsap from 'gsap';
 import { ArrowLeft, ArrowRight, Mail } from 'lucide-react';
 import type { ThemeMode } from '../types/platform';
 import { getAccountByEmail, isValidEmail, normalizeEmail } from '../utils/storage';
-import { BrandLogo } from './BrandLogo';
-import { ThemeToggleButton } from './ThemeToggleButton';
+import { BrandLogo, ThemeToggleButton } from './primitives';
 
 interface EmailLoginScreenProps {
   initialEmail?: string | null;

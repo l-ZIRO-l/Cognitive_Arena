@@ -1,18 +1,14 @@
-import {
-  stepAdaptiveDifficulty,
-  type StandardDifficulty,
-} from '../utils/scoring';
+import type { SymbolId } from '../types/primitives';
+import type { StandardDifficulty } from '../utils/scoring';
 import {
   createSeededRng,
   QUESTIONS_PER_DIFFICULTY,
   seededShuffle,
-  TieredQuestionDeck,
   type TieredQuestionBank,
 } from './questionBank';
 
+export type { SymbolId };
 export type DeductiveDifficulty = StandardDifficulty;
-
-export type SymbolId = 0 | 1 | 2 | 3 | 4;
 
 export interface DeductivePuzzle {
   id: string;
@@ -341,22 +337,4 @@ export function getDeductiveQuestionBank(): TieredQuestionBank<DeductivePuzzle> 
     hard: buildDeductiveTierPool('hard', 43003),
   };
   return cachedDeductiveBank;
-}
-
-export function createDeductiveSessionDeck(): TieredQuestionDeck<DeductivePuzzle> {
-  return new TieredQuestionDeck(getDeductiveQuestionBank());
-}
-
-/**
- * Adaptive difficulty transition (unified 0–100 rubric):
- * - Easy -> Medium after 3 consecutive Easy solves
- * - Medium -> Hard after 4 consecutive Medium solves
- * - Wrong / timeout immediately drops 1 tier and resets streak
- */
-export function nextAdaptiveDifficulty(
-  current: DeductiveDifficulty,
-  wasCorrect: boolean,
-  consecutiveCorrectAtTier: number
-): { next: DeductiveDifficulty; nextStreak: number } {
-  return stepAdaptiveDifficulty(current, wasCorrect, consecutiveCorrectAtTier);
 }

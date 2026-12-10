@@ -3,9 +3,8 @@ import gsap from 'gsap';
 import { ArrowRight, LogOut, Shuffle } from 'lucide-react';
 import { GAME_CATALOG } from '../data/gameCatalog';
 import type { GameId, ThemeMode, UserAccountProfile } from '../types/platform';
-import { BrandLogo } from './BrandLogo';
 import { KineticGamePreview } from './KineticGamePreview';
-import { ThemeToggleButton } from './ThemeToggleButton';
+import { BrandLogo, ThemeToggleButton } from './primitives';
 
 interface GameHubScreenProps {
   account: UserAccountProfile;

@@ -1,15 +1,25 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { RotateCcw, Undo2 } from 'lucide-react';
-import { createGameSession } from '../engine/gameAdapters';
+import {
+  HudScoreSlot,
+  HudTimerSlot,
+  SprintHud,
+  SprintPauseModal,
+  SprintSummaryModal,
+  usePauseShortcut,
+  useSprintTimer,
+  type GameRuntimeProps,
+} from '../../components/game-shell';
 import {
   calculateLevelScore,
   cloneBlocks,
   coordKey,
   coordsEqual,
+  createGameSession,
   getBallReachablePaths,
   getBlockReachableOffsets,
   translateBlock,
-} from '../engine/puzzleEngine';
+} from '../../engine/gameAdapters';
 import type {
   Coord,
   LevelClearSummary,
@@ -17,33 +27,23 @@ import type {
   MoveSnapshot,
   PolyominoBlock,
   SelectedPiece,
-} from '../types/game';
-import type { UserAccountProfile } from '../types/platform';
-import { clampNormalizedScore } from '../utils/scoring';
-import { soundEngine } from '../utils/sound';
-import { recordGameRun } from '../utils/storage';
-import { GameOverModal, LevelClearBanner, PauseOverlay } from './GameModals';
+} from '../../types/game';
+import { clampNormalizedScore } from '../../utils/scoring';
+import { soundEngine } from '../../utils/sound';
+import { recordGameRun } from '../../utils/storage';
+import { LevelClearBanner } from './LevelClearBanner';
 import { PuzzleBoard } from './PuzzleBoard';
-import { TopHud } from './TopHud';
 
 const CHALLENGE_DURATION_SEC = 240; // 4:00 timed challenge
 
 type MotionPhase = 'PLAYING' | 'PAUSED' | 'LEVEL_CLEAR' | 'GAME_OVER';
-
-interface MotionGameProps {
-  account: UserAccountProfile;
-  isMuted: boolean;
-  onToggleMute: () => void;
-  onAccountUpdated: (account: UserAccountProfile) => void;
-  onBackToHub: () => void;
-}
 
 function parseMotionLevelRank(label: string): number {
   const match = label.match(/(\d+)/);
   return match ? Number(match[1]) : 1;
 }
 
-export const MotionGame: React.FC<MotionGameProps> = ({
+export const MotionGame: React.FC<GameRuntimeProps> = ({
   account,
   isMuted,
   onToggleMute,
@@ -63,7 +63,9 @@ export const MotionGame: React.FC<MotionGameProps> = ({
   const [levelNumber, setLevelNumber] = useState<number>(1);
   const [level, setLevel] = useState<LevelDefinition>(() => initialLevelRef.current!);
   const [ballPos, setBallPos] = useState<Coord>(() => initialLevelRef.current!.initialBall);
-  const [ballDisplayPos, setBallDisplayPos] = useState<Coord>(() => initialLevelRef.current!.initialBall);
+  const [ballDisplayPos, setBallDisplayPos] = useState<Coord>(
+    () => initialLevelRef.current!.initialBall
+  );
   const [blocks, setBlocks] = useState<PolyominoBlock[]>(() =>
     cloneBlocks(initialLevelRef.current!.blocks)
   );
@@ -78,7 +80,6 @@ export const MotionGame: React.FC<MotionGameProps> = ({
   const [levelsCleared, setLevelsCleared] = useState<number>(0);
   const [clearedParSum, setClearedParSum] = useState<number>(0);
   const [clearedMovesSum, setClearedMovesSum] = useState<number>(0);
-  const [timeLeftSec, setTimeLeftSec] = useState<number>(CHALLENGE_DURATION_SEC);
 
   const [levelClearSummary, setLevelClearSummary] = useState<LevelClearSummary | null>(null);
   const [isNewBest, setIsNewBest] = useState<boolean>(false);
@@ -114,6 +115,41 @@ export const MotionGame: React.FC<MotionGameProps> = ({
     [clearManagedTimers]
   );
 
+  const handleTimeExpire = useCallback(() => {
+    if (runRecordedRef.current) return;
+    runRecordedRef.current = true;
+    clearManagedTimers();
+    setIsAnimatingBall(false);
+    soundEngine.playTimeUp();
+
+    const peakLevel = levelsCleared + 1;
+    const { account: updated, isNewBest: brokeRecord } = recordGameRun(account.email, 'motion', {
+      score,
+      milestone: `Level ${peakLevel}`,
+      milestoneRank: peakLevel,
+      prevMilestoneRankFn: parseMotionLevelRank,
+      primaryMetricLabel: 'Levels',
+      primaryMetricValue: String(levelsCleared),
+      secondaryMetricLabel: 'Moves',
+      secondaryMetricValue: String(totalMoves),
+    });
+    onAccountUpdated(updated);
+    setIsNewBest(brokeRecord);
+    setPhase('GAME_OVER');
+  }, [account.email, clearManagedTimers, levelsCleared, onAccountUpdated, score, totalMoves]);
+
+  const { timeLeftSec, resetTimer } = useSprintTimer({
+    durationSec: CHALLENGE_DURATION_SEC,
+    isRunning: phase === 'PLAYING',
+    onExpire: handleTimeExpire,
+  });
+
+  const handleTogglePause = useCallback(() => {
+    setPhase((prev) => (prev === 'PLAYING' ? 'PAUSED' : prev === 'PAUSED' ? 'PLAYING' : prev));
+  }, []);
+
+  usePauseShortcut(phase === 'GAME_OVER', handleTogglePause);
+
   const startFreshRun = useCallback(() => {
     clearManagedTimers();
     runRecordedRef.current = false;
@@ -123,71 +159,17 @@ export const MotionGame: React.FC<MotionGameProps> = ({
     setLevelsCleared(0);
     setClearedParSum(0);
     setClearedMovesSum(0);
-    setTimeLeftSec(CHALLENGE_DURATION_SEC);
+    resetTimer(CHALLENGE_DURATION_SEC);
     setLevelClearSummary(null);
     setIsNewBest(false);
     loadLevel(1);
     setPhase('PLAYING');
-  }, [clearManagedTimers, loadLevel]);
-
-  const handleTogglePause = useCallback(() => {
-    setPhase((prev) => (prev === 'PLAYING' ? 'PAUSED' : prev === 'PAUSED' ? 'PLAYING' : prev));
-  }, []);
+  }, [clearManagedTimers, loadLevel, resetTimer]);
 
   const efficiencyPct = useMemo(() => {
     if (levelsCleared === 0 || clearedMovesSum === 0) return 0;
     return Math.min(100, Math.round((clearedParSum / clearedMovesSum) * 100));
   }, [levelsCleared, clearedParSum, clearedMovesSum]);
-
-  useEffect(() => {
-    if (phase !== 'PLAYING') return;
-
-    const intervalId = window.setInterval(() => {
-      setTimeLeftSec((prev) => {
-        if (prev <= 1) return 0;
-        const next = prev - 1;
-        if (next <= 10 && next > 0) {
-          soundEngine.playTimerTick();
-        }
-        return next;
-      });
-    }, 1000);
-
-    return () => window.clearInterval(intervalId);
-  }, [phase]);
-
-  useEffect(() => {
-    if (timeLeftSec === 0 && phase === 'PLAYING' && !runRecordedRef.current) {
-      runRecordedRef.current = true;
-      clearManagedTimers();
-      setIsAnimatingBall(false);
-      soundEngine.playTimeUp();
-
-      const peakLevel = levelsCleared + 1;
-      const { account: updated, isNewBest: brokeRecord } = recordGameRun(account.email, 'motion', {
-        score,
-        milestone: `Level ${peakLevel}`,
-        milestoneRank: peakLevel,
-        prevMilestoneRankFn: parseMotionLevelRank,
-        primaryMetricLabel: 'Levels',
-        primaryMetricValue: String(levelsCleared),
-        secondaryMetricLabel: 'Moves',
-        secondaryMetricValue: String(totalMoves),
-      });
-      onAccountUpdated(updated);
-      setIsNewBest(brokeRecord);
-      setPhase('GAME_OVER');
-    }
-  }, [
-    timeLeftSec,
-    phase,
-    account.email,
-    clearManagedTimers,
-    score,
-    levelsCleared,
-    totalMoves,
-    onAccountUpdated,
-  ]);
 
   const handleSelectPiece = useCallback((piece: SelectedPiece, anchorCell?: Coord | null) => {
     if (piece !== null) {
@@ -315,14 +297,6 @@ export const MotionGame: React.FC<MotionGameProps> = ({
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (phase === 'GAME_OVER') return;
-
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        handleTogglePause();
-        return;
-      }
-
       if (phase !== 'PLAYING' || isAnimatingBall) return;
 
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
@@ -389,7 +363,6 @@ export const MotionGame: React.FC<MotionGameProps> = ({
     level,
     ballPos,
     blocks,
-    handleTogglePause,
     handleUndo,
     handleResetLevel,
     handleCommitBallMove,
@@ -419,18 +392,45 @@ export const MotionGame: React.FC<MotionGameProps> = ({
 
   return (
     <div className="min-h-screen w-full bg-[#F8F9FA] flex flex-col">
-      <TopHud
-        levelNumber={levelNumber}
-        score={score}
-        moves={totalMoves}
+      <SprintHud
+        gameTitle="Motion Game"
+        playerEmail={account.email}
         timeLeftSec={timeLeftSec}
         totalTimeSec={CHALLENGE_DURATION_SEC}
+        warningThresholdSec={60}
+        criticalThresholdSec={20}
         isPaused={phase === 'PAUSED'}
         isMuted={isMuted}
-        playerEmail={account.email}
+        pauseDisabled={phase === 'GAME_OVER'}
         onTogglePause={handleTogglePause}
         onToggleMute={onToggleMute}
         onBackToHub={onBackToHub}
+        slots={[
+          <div
+            key="level"
+            className="h-10 rounded-lg bg-[#303134] px-2 sm:px-4 flex items-center justify-center text-xs sm:text-sm font-medium whitespace-nowrap"
+          >
+            <span className="text-[#BDC1C6] mr-1 hidden sm:inline">Level</span>
+            <span className="font-mono tabular-nums font-semibold text-white">
+              <span className="sm:hidden text-[#BDC1C6] mr-0.5">L</span>
+              {levelNumber}
+            </span>
+          </div>,
+          <HudScoreSlot key="score" score={score} />,
+          <div
+            key="moves"
+            className="h-10 rounded-lg bg-[#303134] px-2 sm:px-4 flex items-center justify-center text-xs sm:text-sm font-medium whitespace-nowrap"
+          >
+            <span className="text-[#BDC1C6] mr-1.5 hidden sm:inline">Moves:</span>
+            <span className="font-mono tabular-nums font-semibold text-white">{totalMoves}</span>
+          </div>,
+          <HudTimerSlot
+            key="timer"
+            timeLeftSec={timeLeftSec}
+            warningThresholdSec={60}
+            criticalThresholdSec={20}
+          />,
+        ]}
       />
 
       <main className="flex-1 flex flex-col items-center justify-center px-4 py-5 sm:py-7">
@@ -500,23 +500,35 @@ export const MotionGame: React.FC<MotionGameProps> = ({
       {levelClearSummary && <LevelClearBanner summary={levelClearSummary} />}
 
       {phase === 'PAUSED' && (
-        <PauseOverlay
-          levelNumber={levelNumber}
-          levelName={level.name}
+        <SprintPauseModal
+          titleId="motion-pause-title"
+          contextLine={`Level ${levelNumber} · ${level.name}`}
+          description="The timer is paused and the puzzle board is hidden until you resume."
+          restartLabel="Restart 4-Minute Run"
           onResume={handleTogglePause}
-          onRestartRun={startFreshRun}
+          onRestart={startFreshRun}
           onBackToHub={onBackToHub}
         />
       )}
 
       {phase === 'GAME_OVER' && (
-        <GameOverModal
+        <SprintSummaryModal
+          titleId="motion-summary-title"
+          title="Time's Up — Challenge Complete"
+          subtitle={account.email}
           score={score}
-          levelsCleared={levelsCleared}
-          totalMoves={totalMoves}
-          efficiencyPct={efficiencyPct}
           isNewBest={isNewBest}
-          account={account}
+          gameStats={account.games.motion}
+          kpis={[
+            { label: 'Levels Cleared', value: levelsCleared },
+            { label: 'Total Moves', value: totalMoves },
+            {
+              label: 'Efficiency',
+              value: `${efficiencyPct}%`,
+              valueClassName: 'mt-1 text-2xl font-bold font-mono tabular-nums text-[#1A73E8]',
+            },
+          ]}
+          tableConfig={{ primaryHeader: 'Levels', secondaryHeader: 'Moves' }}
           onPlayAgain={startFreshRun}
           onBackToHub={onBackToHub}
         />

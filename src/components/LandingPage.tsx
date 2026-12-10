@@ -6,10 +6,8 @@ import { GAME_CATALOG } from '../data/gameCatalog';
 import type { GameId, ThemeMode, UserAccountProfile } from '../types/platform';
 import { isValidEmail, normalizeEmail } from '../utils/storage';
 import { AdaptivePlaygroundBand } from './AdaptivePlaygroundBand';
-import { BrandLogo } from './BrandLogo';
 import { ChallengeSpotlightShowcase } from './ChallengeSpotlightShowcase';
-import { SwitchShape } from './SwitchShape';
-import { ThemeToggleButton } from './ThemeToggleButton';
+import { BrandLogo, SwitchShape, ThemeToggleButton } from './primitives';
 
 gsap.registerPlugin(ScrollTrigger);
 

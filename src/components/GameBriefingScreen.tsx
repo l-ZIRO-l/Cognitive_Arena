@@ -4,7 +4,7 @@ import { ArrowLeft, Award, Play } from 'lucide-react';
 import { getGameById } from '../data/gameCatalog';
 import type { GameId, ThemeMode, UserAccountProfile } from '../types/platform';
 import { InteractiveBriefingDemo } from './InteractiveBriefingDemo';
-import { ThemeToggleButton } from './ThemeToggleButton';
+import { ThemeToggleButton } from './primitives';
 
 interface GameBriefingScreenProps {
   gameId: GameId;

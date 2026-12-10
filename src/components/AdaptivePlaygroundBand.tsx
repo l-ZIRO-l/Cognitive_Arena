@@ -5,7 +5,7 @@ import {
   generateSymmetryQuestion,
   type DotMatrix,
   type SymmetryValidationQuestion,
-} from '../engine/gridChallengeEngine';
+} from '../engine/gameAdapters';
 
 interface AdaptivePlaygroundBandProps {
   onLaunchArena: () => void;

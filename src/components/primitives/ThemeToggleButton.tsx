@@ -1,6 +1,6 @@
 import React from 'react';
 import { Moon, Sun } from 'lucide-react';
-import type { ThemeMode } from '../types/platform';
+import type { ThemeMode } from '../../types/platform';
 
 interface ThemeToggleButtonProps {
   theme: ThemeMode;

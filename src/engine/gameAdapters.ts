@@ -2,15 +2,59 @@ import type { LevelDefinition } from '../types/game';
 import type { GameId } from '../types/platform';
 import {
   createCognitiveSession,
+  difficultyToRank,
   getCachedGameBank,
   registerGameAdapter,
   type CognitiveSession,
 } from './cognitiveEngine';
-import { getDeductiveQuestionBank, type DeductivePuzzle } from './deductiveEngine';
-import { getGridQuestionBank, type GridValidationQuestion } from './gridChallengeEngine';
-import { getInductiveQuestionBank, type InductivePuzzle } from './inductiveEngine';
+import {
+  DIFFICULTY_META,
+  getDeductiveQuestionBank,
+  type DeductiveDifficulty,
+  type DeductivePuzzle,
+} from './deductiveEngine';
+import {
+  evaluateGridRound,
+  generateGridRound,
+  generateSymmetryQuestion,
+  getGridQuestionBank,
+  GRID_ROUND_CONFIGS,
+  PASS_BENCHMARK_PCT,
+  TOTAL_GRID_TIME_SEC,
+  type DotMatrix,
+  type GridRoundData,
+  type GridRoundResult,
+  type GridValidationQuestion,
+  type SymmetryValidationQuestion,
+} from './gridChallengeEngine';
+import {
+  getInductiveQuestionBank,
+  INDUCTIVE_TIER_META,
+  type InductiveGridData,
+  type InductivePuzzle,
+  type InductiveTier,
+} from './inductiveEngine';
 import { getMotionQuestionBank } from './levels';
-import { getSwitchQuestionBank, type SwitchPuzzle } from './switchEngine';
+import {
+  calculateLevelScore,
+  cloneBlocks,
+  coordKey,
+  coordsEqual,
+  DIRS,
+  getBallReachablePaths,
+  getBlockReachableOffsets,
+  translateBlock,
+  type ReachableOffset,
+} from './puzzleEngine';
+import {
+  applyPermutation,
+  getSwitchQuestionBank,
+  permToSpacedString,
+  rowsEqual,
+  SWITCH_DIFFICULTY_META,
+  type SwitchDifficulty,
+  type SwitchPuzzle,
+} from './switchEngine';
 import type { TieredQuestionBank } from './questionBank';
 
 /**
@@ -101,3 +145,56 @@ export function getGameBank<K extends GameId>(
   ensureGameAdaptersRegistered();
   return getCachedGameBank<GamePuzzleTypeMap[K]>(gameId);
 }
+
+// ============================================================================
+// SINGLE ENGINE GATEWAY EXPORTS
+// Re-exported here so Game UI modules depend ONLY on this single facade
+// rather than double-wiring into individual puzzle engine files.
+// ============================================================================
+
+export {
+  // Core adaptive utility
+  difficultyToRank,
+  // Motion board helpers
+  calculateLevelScore,
+  cloneBlocks,
+  coordKey,
+  coordsEqual,
+  DIRS,
+  getBallReachablePaths,
+  getBlockReachableOffsets,
+  translateBlock,
+  // Deductive metadata
+  DIFFICULTY_META,
+  // Inductive metadata
+  INDUCTIVE_TIER_META,
+  // Switch helpers & metadata
+  applyPermutation,
+  permToSpacedString,
+  rowsEqual,
+  SWITCH_DIFFICULTY_META,
+  // Grid round lifecycle & helpers
+  evaluateGridRound,
+  generateGridRound,
+  generateSymmetryQuestion,
+  GRID_ROUND_CONFIGS,
+  PASS_BENCHMARK_PCT,
+  TOTAL_GRID_TIME_SEC,
+};
+
+export type {
+  CognitiveSession,
+  DeductiveDifficulty,
+  DeductivePuzzle,
+  DotMatrix,
+  GridRoundData,
+  GridRoundResult,
+  GridValidationQuestion,
+  InductiveGridData,
+  InductivePuzzle,
+  InductiveTier,
+  ReachableOffset,
+  SwitchDifficulty,
+  SwitchPuzzle,
+  SymmetryValidationQuestion,
+};

@@ -1,17 +1,13 @@
-import {
-  stepAdaptiveDifficulty,
-  type StandardDifficulty,
-} from '../utils/scoring';
+import type { InductiveSymbolId } from '../types/primitives';
+import type { StandardDifficulty } from '../utils/scoring';
 import {
   createSeededRng,
   QUESTIONS_PER_DIFFICULTY,
   seededShuffle,
-  TieredQuestionDeck,
   type TieredQuestionBank,
 } from './questionBank';
 
-export type InductiveSymbolId = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7;
-
+export type { InductiveSymbolId };
 export type InductiveTier = StandardDifficulty;
 
 export interface InductiveCellCoord {
@@ -52,26 +48,6 @@ export const INDUCTIVE_TIER_META: Record<
   medium: { label: 'Medium', stars: 2, gridLabel: '3×3' },
   hard: { label: 'Hard', stars: 3, gridLabel: '4×4' },
 };
-
-export function getInductiveTierForLevel(level: number): InductiveTier {
-  if (level <= 3) return 'easy';
-  if (level <= 7) return 'medium';
-  return 'hard';
-}
-
-/**
- * Adaptive tier progression (unified 0–100 rubric):
- * - Easy -> Medium after 3 consecutive Easy solves
- * - Medium -> Hard after 4 consecutive Medium solves
- * - Wrong / timeout drops 1 tier immediately
- */
-export function nextAdaptiveInductiveTier(
-  current: InductiveTier,
-  wasCorrect: boolean,
-  consecutiveCorrectAtTier: number
-): { next: InductiveTier; nextStreak: number } {
-  return stepAdaptiveDifficulty(current, wasCorrect, consecutiveCorrectAtTier);
-}
 
 interface PatternSpec {
   id: string;
@@ -361,7 +337,8 @@ export function generateInductivePuzzle(
   forcedPattern?: PatternSpec,
   customId?: string
 ): InductivePuzzle {
-  const tier = forcedTier ?? getInductiveTierForLevel(level);
+  const tier: InductiveTier =
+    forcedTier ?? (level <= 3 ? 'easy' : level <= 7 ? 'medium' : 'hard');
   const pool = TIER_PATTERNS[tier];
   const eligible =
     pool.length > 1 && previousPatternId
@@ -478,8 +455,4 @@ export function getInductiveQuestionBank(): TieredQuestionBank<InductivePuzzle> 
     hard: buildInductiveTierPool('hard', 53003),
   };
   return cachedInductiveBank;
-}
-
-export function createInductiveSessionDeck(): TieredQuestionDeck<InductivePuzzle> {
-  return new TieredQuestionDeck(getInductiveQuestionBank());
 }

@@ -2,9 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import gsap from 'gsap';
 import { Check, Play, RotateCcw, X } from 'lucide-react';
 import type { GameId, ThemeMode } from '../types/platform';
-import { DeductiveSymbol } from './DeductiveSymbol';
-import { InductiveSymbol } from './InductiveSymbol';
-import { SwitchShape } from './SwitchShape';
+import { DeductiveSymbol, InductiveSymbol, SwitchShape } from './primitives';
 
 interface InteractiveBriefingDemoProps {
   gameId: GameId;

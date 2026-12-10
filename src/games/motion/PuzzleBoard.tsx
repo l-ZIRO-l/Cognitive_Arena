@@ -5,7 +5,7 @@ import type {
   LevelDefinition,
   PolyominoBlock,
   SelectedPiece,
-} from '../types/game';
+} from '../../types/game';
 import {
   coordKey,
   coordsEqual,
@@ -13,7 +13,7 @@ import {
   getBallReachablePaths,
   getBlockReachableOffsets,
   type ReachableOffset,
-} from '../engine/puzzleEngine';
+} from '../../engine/gameAdapters';
 
 interface PuzzleBoardProps {
   level: LevelDefinition;

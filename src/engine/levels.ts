@@ -6,7 +6,7 @@ import {
   MOTION_MEDIUM_BANK,
   type CompactMotionPuzzle,
 } from './motionBankData';
-import { TieredQuestionDeck, type TieredQuestionBank } from './questionBank';
+import type { TieredQuestionBank } from './questionBank';
 
 const COLORS: BlockColor[] = ['blue', 'emerald', 'coral', 'amber', 'violet', 'teal'];
 
@@ -53,39 +53,4 @@ export function getMotionQuestionBank(): TieredQuestionBank<LevelDefinition> {
     hard: MOTION_HARD_BANK.map((raw, i) => inflateCompactLevel(raw, 'hard', 100 + i)),
   };
   return cachedBank;
-}
-
-/**
- * Maps sequential level number in a 4-minute run to its difficulty pool:
- * - Levels 1–5:  Easy   (50-puzzle pool)
- * - Levels 6–10: Medium (50-puzzle pool)
- * - Levels 11+:  Hard   (50-puzzle pool)
- */
-export function getMotionDifficultyForLevel(levelNumber: number): StandardDifficulty {
-  if (levelNumber <= 5) return 'easy';
-  if (levelNumber <= 10) return 'medium';
-  return 'hard';
-}
-
-export function createMotionSessionDeck(): TieredQuestionDeck<LevelDefinition> {
-  return new TieredQuestionDeck(getMotionQuestionBank());
-}
-
-/**
- * Convenience deterministic lookup (used for previews / tests).
- */
-export function getLevelByNumber(levelNumber: number): LevelDefinition {
-  const bank = getMotionQuestionBank();
-  const tier = getMotionDifficultyForLevel(levelNumber);
-  const pool = bank[tier];
-  const offset =
-    tier === 'easy'
-      ? Math.max(0, levelNumber - 1)
-      : tier === 'medium'
-        ? Math.max(0, levelNumber - 6)
-        : Math.max(0, levelNumber - 11);
-  return {
-    ...pool[offset % pool.length],
-    id: levelNumber,
-  };
 }

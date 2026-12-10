@@ -1,18 +1,16 @@
+import type { SwitchShapeId } from '../types/primitives';
 import {
   ADAPTIVE_POINTS_BY_TIER,
-  stepAdaptiveDifficulty,
   type StandardDifficulty,
 } from '../utils/scoring';
 import {
   createSeededRng,
   QUESTIONS_PER_DIFFICULTY,
   seededShuffle,
-  TieredQuestionDeck,
   type TieredQuestionBank,
 } from './questionBank';
 
-export type SwitchShapeId = 0 | 1 | 2 | 3 | 4;
-
+export type { SwitchShapeId };
 export type SwitchDifficulty = StandardDifficulty;
 
 /** 1-indexed 4-element permutation: e.g. [2, 1, 3, 4] means out[0]=in[1], out[1]=in[0], out[2]=in[2], out[3]=in[3] */
@@ -138,24 +136,6 @@ export function countValidSolutions(
 
   dfs(0, topRow);
   return count;
-}
-
-/**
- * Adaptive difficulty transition (unified 0–100 rubric):
- * - Easy -> Medium after 3 consecutive Easy solves
- * - Medium -> Hard after 4 consecutive Medium solves
- * - Wrong / timeout immediately drops 1 tier
- */
-export function getSwitchDifficultyForLevel(
-  _level: number,
-  current: SwitchDifficulty,
-  lastWasCorrect: boolean | null,
-  consecutiveCorrectAtTier = 0
-): { next: SwitchDifficulty; nextStreak: number } {
-  if (lastWasCorrect === null) {
-    return { next: current, nextStreak: consecutiveCorrectAtTier };
-  }
-  return stepAdaptiveDifficulty(current, lastWasCorrect, consecutiveCorrectAtTier);
 }
 
 function pickDistractorPerms(
@@ -329,8 +309,4 @@ export function getSwitchQuestionBank(): TieredQuestionBank<SwitchPuzzle> {
     hard: buildSwitchTierPool('hard', 63003),
   };
   return cachedSwitchBank;
-}
-
-export function createSwitchSessionDeck(): TieredQuestionDeck<SwitchPuzzle> {
-  return new TieredQuestionDeck(getSwitchQuestionBank());
 }

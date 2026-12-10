@@ -7,7 +7,6 @@ import {
   createSeededRng,
   QUESTIONS_PER_DIFFICULTY,
   seededShuffle,
-  TieredQuestionDeck,
   type TieredQuestionBank,
 } from './questionBank';
 
@@ -102,16 +101,6 @@ export const MIN_GRID_SPAN_LEVEL = 1;
 export const MAX_GRID_SPAN_LEVEL = 5;
 export const TOTAL_GRID_TIME_SEC = GRID_SPRINT_SECONDS; // 5 minutes
 export const PASS_BENCHMARK_PCT = 70;
-
-export function nextAdaptiveGridSpanLevel(
-  currentSpanLevel: number,
-  passedBenchmark: boolean
-): number {
-  if (passedBenchmark) {
-    return Math.min(MAX_GRID_SPAN_LEVEL, currentSpanLevel + 1);
-  }
-  return Math.max(MIN_GRID_SPAN_LEVEL, currentSpanLevel - 1);
-}
 
 /**
  * 5 escalating rounds whose maxPoints sum to exactly 100 (14 + 16 + 20 + 24 + 26 = 100).
@@ -633,16 +622,8 @@ export function getGridQuestionBank(): TieredQuestionBank<GridValidationQuestion
   return cachedGridBank;
 }
 
-export function createGridSessionDeck(): TieredQuestionDeck<GridValidationQuestion> {
-  return new TieredQuestionDeck(getGridQuestionBank());
-}
-
 export interface GridQuestionSource {
-  drawForTier?: (
-    tier: StandardDifficulty,
-    predicate?: (item: GridValidationQuestion) => boolean
-  ) => GridValidationQuestion;
-  draw?: (
+  drawForTier: (
     tier: StandardDifficulty,
     predicate?: (item: GridValidationQuestion) => boolean
   ) => GridValidationQuestion;
@@ -655,19 +636,13 @@ export interface GridQuestionSource {
  */
 export function generateGridRound(
   roundNumber: number,
-  source?: GridQuestionSource,
+  source: GridQuestionSource,
   spanLevel?: number
 ): GridRoundData {
-  const activeSource: GridQuestionSource = source ?? createGridSessionDeck();
   const drawQuestion = (
     tier: StandardDifficulty,
     predicate: (q: GridValidationQuestion) => boolean
-  ): GridValidationQuestion => {
-    if (activeSource.drawForTier) {
-      return activeSource.drawForTier(tier, predicate);
-    }
-    return activeSource.draw!(tier, predicate);
-  };
+  ): GridValidationQuestion => source.drawForTier(tier, predicate);
 
   const safeRound = Math.max(1, Math.floor(roundNumber));
   const clampedSpan = Math.max(

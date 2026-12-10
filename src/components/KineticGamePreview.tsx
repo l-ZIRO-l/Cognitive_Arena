@@ -1,9 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import gsap from 'gsap';
 import type { GameId } from '../types/platform';
-import { DeductiveSymbol } from './DeductiveSymbol';
-import { InductiveSymbol } from './InductiveSymbol';
-import { SwitchShape } from './SwitchShape';
+import { DeductiveSymbol, InductiveSymbol, SwitchShape } from './primitives';
 
 interface KineticGamePreviewProps {
   gameId: GameId;

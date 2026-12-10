@@ -4,21 +4,24 @@ import {
   Award,
   Check,
   CheckCircle2,
-  LayoutGrid,
   Minus,
-  Pause,
-  Play,
   Plus,
-  RotateCcw,
-  Trophy,
   Undo2,
-  Volume2,
-  VolumeX,
   X,
   XCircle,
 } from 'lucide-react';
-import { createGameSession } from '../engine/gameAdapters';
 import {
+  HudScoreSlot,
+  HudTimerSlot,
+  SprintHud,
+  SprintPauseModal,
+  SprintSummaryModal,
+  usePauseShortcut,
+  useSprintTimer,
+  type GameRuntimeProps,
+} from '../../components/game-shell';
+import {
+  createGameSession,
   evaluateGridRound,
   generateGridRound,
   GRID_ROUND_CONFIGS,
@@ -27,11 +30,10 @@ import {
   type DotMatrix,
   type GridRoundData,
   type GridRoundResult,
-} from '../engine/gridChallengeEngine';
-import type { UserAccountProfile } from '../types/platform';
-import { clampNormalizedScore, getCapabilityBand } from '../utils/scoring';
-import { soundEngine } from '../utils/sound';
-import { recordGameRun } from '../utils/storage';
+} from '../../engine/gameAdapters';
+import { clampNormalizedScore } from '../../utils/scoring';
+import { soundEngine } from '../../utils/sound';
+import { recordGameRun } from '../../utils/storage';
 
 type GridPhase = 'FLASH' | 'VALIDATE' | 'RECALL' | 'ROUND_REVIEW' | 'SUMMARY';
 
@@ -39,21 +41,6 @@ interface ValidationFeedbackState {
   pickedCorrect: boolean;
   userAnswer: boolean;
   explanation: string;
-}
-
-interface GridChallengeGameProps {
-  account: UserAccountProfile;
-  isMuted: boolean;
-  onToggleMute: () => void;
-  onAccountUpdated: (account: UserAccountProfile) => void;
-  onBackToHub: () => void;
-}
-
-function formatClock(totalSeconds: number): string {
-  const safe = Math.max(0, totalSeconds);
-  const mins = Math.floor(safe / 60);
-  const secs = safe % 60;
-  return `${mins}:${secs.toString().padStart(2, '0')}`;
 }
 
 function parseMilestoneRank(label: string): number {
@@ -64,10 +51,6 @@ function parseMilestoneRank(label: string): number {
   return 0;
 }
 
-/**
- * Reusable crisp dot-matrix visualizer (3x3, 4x4, or 5x5) used for both
- * Mirror Symmetry and Matrix-Dot Addition/Subtraction stages.
- */
 const DotMatrixCard: React.FC<{
   matrix: DotMatrix;
   label?: string;
@@ -134,7 +117,7 @@ const DotMatrixCard: React.FC<{
   );
 };
 
-export const GridChallengeGame: React.FC<GridChallengeGameProps> = ({
+export const GridChallengeGame: React.FC<GameRuntimeProps> = ({
   account,
   isMuted,
   onToggleMute,
@@ -153,36 +136,36 @@ export const GridChallengeGame: React.FC<GridChallengeGameProps> = ({
   const [phase, setPhase] = useState<GridPhase>('FLASH');
   const [cycleIndex, setCycleIndex] = useState<number>(0);
 
-  // Flash sub-timer (pauses cleanly when isPaused is true)
   const [flashRemainingMs, setFlashRemainingMs] = useState<number>(
     GRID_ROUND_CONFIGS[0].flashMs
   );
 
-  // Validation tracking within current round
   const [roundValidationCorrect, setRoundValidationCorrect] = useState<number>(0);
   const [validationFeedback, setValidationFeedback] =
     useState<ValidationFeedbackState | null>(null);
 
-  // Recall selection within current round (ordered dot IDs)
   const [selectedSequence, setSelectedSequence] = useState<number[]>([]);
-
-  // Completed rounds & cumulative score
   const [roundResults, setRoundResults] = useState<GridRoundResult[]>([]);
   const [currentRoundResult, setCurrentRoundResult] = useState<GridRoundResult | null>(null);
   const [totalScore, setTotalScore] = useState<number>(0);
-
-  // Shared 5-minute global timer + pause & summary state
-  const [timeLeftSec, setTimeLeftSec] = useState<number>(TOTAL_GRID_TIME_SEC);
   const [isPaused, setIsPaused] = useState<boolean>(false);
   const [isNewBest, setIsNewBest] = useState<boolean>(false);
 
   const feedbackTimerRef = useRef<number | null>(null);
   const finishedRef = useRef<boolean>(false);
   const flashRemainingRef = useRef<number>(GRID_ROUND_CONFIGS[0].flashMs);
+  const latestRunStateRef = useRef<{ results: GridRoundResult[]; score: number }>({
+    results: [],
+    score: 0,
+  });
 
   useEffect(() => {
     flashRemainingRef.current = flashRemainingMs;
   }, [flashRemainingMs]);
+
+  useEffect(() => {
+    latestRunStateRef.current = { results: roundResults, score: totalScore };
+  }, [roundResults, totalScore]);
 
   const clearFeedbackTimer = useCallback(() => {
     if (feedbackTimerRef.current !== null) {
@@ -193,82 +176,66 @@ export const GridChallengeGame: React.FC<GridChallengeGameProps> = ({
 
   useEffect(() => clearFeedbackTimer, [clearFeedbackTimer]);
 
-  const finalizeSession = useCallback(
-    (finalResults: GridRoundResult[], finalScore: number) => {
-      if (finishedRef.current) return;
-      finishedRef.current = true;
-      clearFeedbackTimer();
-      setIsPaused(false);
-      setPhase('SUMMARY');
-      soundEngine.playTimeUp();
+  const finalizeSession = useCallback(() => {
+    if (finishedRef.current) return;
+    finishedRef.current = true;
+    clearFeedbackTimer();
+    setIsPaused(false);
+    setPhase('SUMMARY');
+    soundEngine.playTimeUp();
 
-      const completedCount = finalResults.length;
-      const totalExact = finalResults.reduce((sum, r) => sum + r.exactMatches, 0);
-      const totalTargets = finalResults.reduce((sum, r) => sum + r.totalTargets, 0);
-      const recallPct =
-        totalTargets > 0 ? Math.round((totalExact / totalTargets) * 100) : 0;
-      const totalValRight = finalResults.reduce((sum, r) => sum + r.validationCorrect, 0);
-      const totalValWrong = finalResults.reduce((sum, r) => sum + r.validationWrong, 0);
-      const peakDots = finalResults.reduce(
-        (max, r) => (r.passedBenchmark ? Math.max(max, r.totalTargets) : max),
-        0
-      );
+    const { results: finalResults, score: finalScore } = latestRunStateRef.current;
+    const completedCount = finalResults.length;
+    const totalExact = finalResults.reduce((sum, r) => sum + r.exactMatches, 0);
+    const totalTargets = finalResults.reduce((sum, r) => sum + r.totalTargets, 0);
+    const recallPct = totalTargets > 0 ? Math.round((totalExact / totalTargets) * 100) : 0;
+    const totalValRight = finalResults.reduce((sum, r) => sum + r.validationCorrect, 0);
+    const totalValWrong = finalResults.reduce((sum, r) => sum + r.validationWrong, 0);
+    const peakDots = finalResults.reduce(
+      (max, r) => (r.passedBenchmark ? Math.max(max, r.totalTargets) : max),
+      0
+    );
 
-      const milestoneLabel =
-        peakDots > 0
-          ? `${peakDots} Dots · ${completedCount} ${completedCount === 1 ? 'rd' : 'rds'}`
-          : `${completedCount} ${completedCount === 1 ? 'Round' : 'Rounds'}`;
+    const milestoneLabel =
+      peakDots > 0
+        ? `${peakDots} Dots · ${completedCount} ${completedCount === 1 ? 'rd' : 'rds'}`
+        : `${completedCount} ${completedCount === 1 ? 'Round' : 'Rounds'}`;
 
-      const { account: updated, isNewBest: best } = recordGameRun(account.email, 'grid', {
-        score: clampNormalizedScore(finalScore),
-        milestone: milestoneLabel,
-        milestoneRank: peakDots,
-        prevMilestoneRankFn: parseMilestoneRank,
-        primaryMetricLabel: 'Checks',
-        primaryMetricValue: `${totalValRight}✓/${totalValWrong}✗`,
-        secondaryMetricLabel: 'Recall',
-        secondaryMetricValue: `${recallPct}%`,
-      });
-      setIsNewBest(best);
-      onAccountUpdated(updated);
-    },
-    [account.email, clearFeedbackTimer, onAccountUpdated]
-  );
+    const { account: updated, isNewBest: best } = recordGameRun(account.email, 'grid', {
+      score: clampNormalizedScore(finalScore),
+      milestone: milestoneLabel,
+      milestoneRank: peakDots,
+      prevMilestoneRankFn: parseMilestoneRank,
+      primaryMetricLabel: 'Checks',
+      primaryMetricValue: `${totalValRight}✓/${totalValWrong}✗`,
+      secondaryMetricLabel: 'Recall',
+      secondaryMetricValue: `${recallPct}%`,
+    });
+    setIsNewBest(best);
+    onAccountUpdated(updated);
+  }, [account.email, clearFeedbackTimer, onAccountUpdated]);
 
-  // Global 5-minute countdown timer (runs continuously while active; pauses only on Pause/Summary)
-  useEffect(() => {
-    if (isPaused || phase === 'SUMMARY') return;
+  const { timeLeftSec, resetTimer } = useSprintTimer({
+    durationSec: TOTAL_GRID_TIME_SEC,
+    isRunning: !isPaused && phase !== 'SUMMARY',
+    onExpire: finalizeSession,
+  });
 
-    const interval = window.setInterval(() => {
-      setTimeLeftSec((prev) => {
-        if (prev <= 1) {
-          window.clearInterval(interval);
-          return 0;
-        }
-        if (prev <= 11) {
-          soundEngine.playTimerTick();
-        }
-        return prev - 1;
-      });
-    }, 1000);
+  const handleTogglePause = useCallback(() => {
+    if (phase === 'SUMMARY') return;
+    setIsPaused((p) => !p);
+  }, [phase]);
 
-    return () => window.clearInterval(interval);
-  }, [isPaused, phase]);
+  usePauseShortcut(phase === 'SUMMARY', handleTogglePause);
 
-  // Trigger session end cleanly if global 5-minute timer hits 0
-  useEffect(() => {
-    if (timeLeftSec === 0 && phase !== 'SUMMARY' && !finishedRef.current) {
-      finalizeSession(roundResults, totalScore);
-    }
-  }, [timeLeftSec, phase, roundResults, totalScore, finalizeSession]);
-
-  // Smooth flash timer during FLASH phase (ticks at 40ms intervals without side effects inside state updaters)
+  // Smooth flash timer during FLASH phase
   useEffect(() => {
     if (phase !== 'FLASH' || isPaused) return;
 
     soundEngine.playSelect();
     let lastTick = performance.now();
-    let remaining = flashRemainingRef.current > 0 ? flashRemainingRef.current : roundData.config.flashMs;
+    let remaining =
+      flashRemainingRef.current > 0 ? flashRemainingRef.current : roundData.config.flashMs;
 
     const timer = window.setInterval(() => {
       const now = performance.now();
@@ -309,14 +276,13 @@ export const GridChallengeGame: React.FC<GridChallengeGameProps> = ({
     setRoundResults([]);
     setCurrentRoundResult(null);
     setTotalScore(0);
-    setTimeLeftSec(TOTAL_GRID_TIME_SEC);
+    resetTimer(TOTAL_GRID_TIME_SEC);
     setIsPaused(false);
     setIsNewBest(false);
-  }, [clearFeedbackTimer]);
+  }, [clearFeedbackTimer, resetTimer]);
 
   const currentQuestion = roundData.questions[cycleIndex];
-  const activeFlashDotId =
-    phase === 'FLASH' ? roundData.targetSequence[cycleIndex] : null;
+  const activeFlashDotId = phase === 'FLASH' ? roundData.targetSequence[cycleIndex] : null;
 
   const handleValidationAnswer = useCallback(
     (answer: boolean) => {
@@ -394,11 +360,7 @@ export const GridChallengeGame: React.FC<GridChallengeGameProps> = ({
   const handleSubmitRecall = useCallback(() => {
     if (phase !== 'RECALL' || isPaused || selectedSequence.length === 0) return;
 
-    const result = evaluateGridRound(
-      roundData,
-      selectedSequence,
-      roundValidationCorrect
-    );
+    const result = evaluateGridRound(roundData, selectedSequence, roundValidationCorrect);
 
     if (result.passedBenchmark) {
       soundEngine.playLevelClear();
@@ -446,16 +408,10 @@ export const GridChallengeGame: React.FC<GridChallengeGameProps> = ({
     setPhase('FLASH');
   }, [phase, roundNumber, pendingNextSpan]);
 
-  // Keyboard shortcuts for crisp desktop speed
+  // Gameplay keyboard shortcuts (Escape handled by usePauseShortcut)
   useEffect(() => {
+    if (isPaused || phase === 'SUMMARY') return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && phase !== 'SUMMARY') {
-        e.preventDefault();
-        setIsPaused((p) => !p);
-        return;
-      }
-      if (isPaused) return;
-
       if (phase === 'VALIDATE' && !validationFeedback) {
         const lower = e.key.toLowerCase();
         if (lower === '1' || lower === 'y' || lower === 'arrowleft') {
@@ -469,10 +425,7 @@ export const GridChallengeGame: React.FC<GridChallengeGameProps> = ({
         if (e.key === 'Backspace') {
           e.preventDefault();
           handleUndoRecall();
-        } else if (
-          e.key === 'Enter' &&
-          selectedSequence.length === roundData.config.cycles
-        ) {
+        } else if (e.key === 'Enter' && selectedSequence.length === roundData.config.cycles) {
           e.preventDefault();
           handleSubmitRecall();
         }
@@ -496,17 +449,11 @@ export const GridChallengeGame: React.FC<GridChallengeGameProps> = ({
     handleAdvanceAfterReview,
   ]);
 
-  // Summary metrics
   const summaryStats = useMemo(() => {
     const completed = roundResults.length;
-    const avgCombined =
-      completed > 0
-        ? Math.round(roundResults.reduce((s, r) => s + r.combinedPct, 0) / completed)
-        : 0;
     const totalExact = roundResults.reduce((s, r) => s + r.exactMatches, 0);
     const totalTargets = roundResults.reduce((s, r) => s + r.totalTargets, 0);
-    const overallRecallPct =
-      totalTargets > 0 ? Math.round((totalExact / totalTargets) * 100) : 0;
+    const overallRecallPct = totalTargets > 0 ? Math.round((totalExact / totalTargets) * 100) : 0;
 
     const symRounds = roundResults.filter((r) => r.validationMode === 'symmetry');
     const symCorrect = symRounds.reduce((s, r) => s + r.validationCorrect, 0);
@@ -528,10 +475,7 @@ export const GridChallengeGame: React.FC<GridChallengeGameProps> = ({
 
     return {
       completed,
-      avgCombined,
       overallRecallPct,
-      totalExact,
-      totalTargets,
       totalValRight,
       totalValWrong,
       symPct,
@@ -541,131 +485,58 @@ export const GridChallengeGame: React.FC<GridChallengeGameProps> = ({
     };
   }, [roundResults]);
 
-  const timeFraction = timeLeftSec / TOTAL_GRID_TIME_SEC;
-  const timeBarColor =
-    timeLeftSec <= 20
-      ? 'bg-[#D93025]'
-      : timeLeftSec <= 60
-        ? 'bg-[#F9AB00]'
-        : 'bg-[#00897B]';
-
-  const flashFraction = Math.max(
-    0,
-    Math.min(1, flashRemainingMs / roundData.config.flashMs)
-  );
-
+  const flashFraction = Math.max(0, Math.min(1, flashRemainingMs / roundData.config.flashMs));
   const modeHumanLabel =
-    roundData.config.validationMode === 'symmetry'
-      ? 'Mirror Symmetry'
-      : 'Matrix Arithmetic';
+    roundData.config.validationMode === 'symmetry' ? 'Mirror Symmetry' : 'Matrix Arithmetic';
 
   const nextSpanPreviewLevel = currentRoundResult ? pendingNextSpan : spanLevel;
   const nextRoundConfig = {
     ...GRID_ROUND_CONFIGS[nextSpanPreviewLevel - 1],
     round: roundNumber + 1,
-    validationMode: (roundNumber + 1) % 2 === 1 ? ('symmetry' as const) : ('arithmetic' as const),
+    validationMode:
+      (roundNumber + 1) % 2 === 1 ? ('symmetry' as const) : ('arithmetic' as const),
   };
 
   return (
     <div className="min-h-screen w-full bg-[#F8F9FA] flex flex-col select-none">
-      {/* Dark Charcoal Google-Style Assessment HUD */}
-      <header className="w-full bg-[#202124] text-white px-4 sm:px-6 lg:px-10 h-16 shrink-0">
-        <div className="w-full max-w-[2000px] mx-auto h-full flex items-center justify-between gap-3">
-          {/* Left: Game Identity & Round Counter */}
-          <div className="flex items-center gap-3 sm:gap-4 min-w-0">
-            <div className="flex items-center gap-2 shrink-0">
-              <div className="w-7 h-7 rounded-lg bg-[#00897B] flex items-center justify-center">
-                <span className="w-3 h-3 rounded-full bg-[#FBBC04]" />
-              </div>
-              <span className="text-sm sm:text-[15px] font-semibold tracking-tight whitespace-nowrap">
-                Grid Challenge
-              </span>
-            </div>
-
-            <span className="hidden md:inline text-[#5F6368]" aria-hidden="true">
-              |
+      <SprintHud
+        gameTitle="Grid Challenge"
+        playerEmail={account.email}
+        timeLeftSec={timeLeftSec}
+        totalTimeSec={TOTAL_GRID_TIME_SEC}
+        barAccent="teal"
+        warningThresholdSec={60}
+        criticalThresholdSec={20}
+        isPaused={isPaused}
+        isMuted={isMuted}
+        pauseDisabled={phase === 'SUMMARY'}
+        onTogglePause={handleTogglePause}
+        onToggleMute={onToggleMute}
+        onBackToHub={onBackToHub}
+        slots={[
+          <div
+            key="round"
+            className="h-10 rounded-lg bg-[#303134] px-2 sm:px-4 flex items-center justify-center text-xs sm:text-sm font-medium whitespace-nowrap font-mono tabular-nums"
+          >
+            <span className="text-white font-semibold">
+              R{roundNumber} · {roundData.config.cycles}D
             </span>
-
-            <div className="hidden sm:flex items-center gap-2 text-xs text-[#BDC1C6] whitespace-nowrap">
-              <span className="font-mono tabular-nums font-semibold text-white">
-                Round {roundNumber} · {roundData.config.cycles} Dots
-              </span>
-              <span aria-hidden="true">·</span>
-              <span>{modeHumanLabel}</span>
-            </div>
-          </div>
-
-          {/* Center: 6-Minute Countdown & Score */}
-          <div className="flex items-center gap-4 sm:gap-6 shrink-0">
-            <div className="flex items-center gap-2">
-              <span className="hidden sm:inline text-[11px] text-[#9AA0A6]">Time</span>
-              <span
-                className={`font-mono tabular-nums text-sm sm:text-base font-semibold ${
-                  timeLeftSec <= 20
-                    ? 'text-[#F28B82]'
-                    : timeLeftSec <= 60
-                      ? 'text-[#FDD663]'
-                      : 'text-white'
-                }`}
-              >
-                {formatClock(timeLeftSec)}
-              </span>
-            </div>
-
-            <div className="flex items-center gap-2">
-              <span className="hidden sm:inline text-[11px] text-[#9AA0A6]">Score</span>
-              <span className="font-mono tabular-nums text-sm sm:text-base font-semibold text-[#81C995]">
-                {totalScore}
-                <span className="text-[#9AA0A6] font-normal">/100</span>
-              </span>
-            </div>
-          </div>
-
-          {/* Right: Controls */}
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={onToggleMute}
-              aria-label={isMuted ? 'Unmute sound effects' : 'Mute sound effects'}
-              className="w-9 h-9 rounded-lg hover:bg-white/10 text-[#DADCE0] hover:text-white flex items-center justify-center transition-colors"
-            >
-              {isMuted ? (
-                <VolumeX className="w-4 h-4" aria-hidden="true" />
-              ) : (
-                <Volume2 className="w-4 h-4" aria-hidden="true" />
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setIsPaused(true)}
-              disabled={phase === 'SUMMARY'}
-              aria-label="Pause game"
-              className="h-9 px-2.5 sm:px-3 rounded-lg hover:bg-white/10 text-[#DADCE0] hover:text-white text-xs font-medium inline-flex items-center gap-1.5 transition-colors disabled:opacity-40 whitespace-nowrap"
-            >
-              <Pause className="w-3.5 h-3.5" aria-hidden="true" />
-              <span className="hidden sm:inline">Pause</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={onBackToHub}
-              className="h-9 px-2.5 sm:px-3 rounded-lg bg-white/10 hover:bg-white/15 text-white text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
-            >
-              <LayoutGrid className="w-3.5 h-3.5" aria-hidden="true" />
-              <span className="hidden sm:inline">Hub</span>
-            </button>
-          </div>
-        </div>
-      </header>
-
-      {/* Smooth Global Time Progress Rail */}
-      <div className="w-full h-1.5 bg-[#E8EAED] overflow-hidden shrink-0">
-        <div
-          className={`h-full origin-left transition-transform duration-300 ease-out ${timeBarColor}`}
-          style={{ transform: `scaleX(${timeFraction})` }}
-        />
-      </div>
+          </div>,
+          <HudScoreSlot key="score" score={totalScore} />,
+          <HudTimerSlot
+            key="timer"
+            timeLeftSec={timeLeftSec}
+            warningThresholdSec={60}
+            criticalThresholdSec={20}
+          />,
+          <div
+            key="mode"
+            className="h-10 rounded-lg bg-[#303134] px-2 sm:px-4 flex items-center justify-center text-xs sm:text-sm font-medium whitespace-nowrap text-[#80CBC4]"
+          >
+            <span className="truncate">{modeHumanLabel}</span>
+          </div>,
+        ]}
+      />
 
       {/* Main Arena Stage */}
       <main className="flex-1 w-full max-w-[1040px] mx-auto px-4 sm:px-8 py-6 sm:py-8 flex flex-col items-center justify-center">
@@ -688,9 +559,7 @@ export const GridChallengeGame: React.FC<GridChallengeGameProps> = ({
               </p>
             </div>
 
-            {/* Locked Square Constellation Plot */}
             <div className="w-full max-w-[400px] aspect-square bg-white border border-[#DADCE0] rounded-2xl shadow-[0_1px_2px_rgba(60,64,67,0.08),0_10px_28px_rgba(60,64,67,0.06)] relative overflow-hidden">
-              {/* Subtle spatial reference hairlines */}
               <div
                 className="absolute inset-0 pointer-events-none"
                 aria-hidden="true"
@@ -711,16 +580,12 @@ export const GridChallengeGame: React.FC<GridChallengeGameProps> = ({
                         ? 'w-11 h-11 sm:w-12 sm:h-12 bg-[#FBBC04] border-[2.5px] border-[#E37400] shadow-[0_0_0_9px_rgba(251,188,4,0.22),0_4px_14px_rgba(227,116,0,0.32)] scale-110 z-10'
                         : 'w-9 h-9 sm:w-10 sm:h-10 bg-[#ECEFF3] border-2 border-[#9AA0A6] z-0'
                     }`}
-                    style={{
-                      left: `${dot.x * 100}%`,
-                      top: `${dot.y * 100}%`,
-                    }}
+                    style={{ left: `${dot.x * 100}%`, top: `${dot.y * 100}%` }}
                   />
                 );
               })}
             </div>
 
-            {/* Smooth Flash Countdown Bar */}
             <div className="w-full max-w-[400px] mt-4">
               <div className="flex items-center justify-between text-xs text-[#5F6368] mb-1.5">
                 <span>Position flash</span>
@@ -765,7 +630,6 @@ export const GridChallengeGame: React.FC<GridChallengeGameProps> = ({
               </p>
             </div>
 
-            {/* Validation Stage Surface */}
             <div className="w-full bg-white border border-[#DADCE0] rounded-2xl shadow-[0_1px_2px_rgba(60,64,67,0.08),0_10px_28px_rgba(60,64,67,0.06)] p-6 sm:p-8 flex flex-col items-center">
               {currentQuestion.mode === 'symmetry' ? (
                 <div className="flex items-center justify-center gap-5 sm:gap-10 py-2">
@@ -774,8 +638,6 @@ export const GridChallengeGame: React.FC<GridChallengeGameProps> = ({
                     label="Left Pattern"
                     accent="teal"
                   />
-
-                  {/* Vertical Mirror Axis */}
                   <div
                     className="flex flex-col items-center justify-center gap-2 self-stretch py-2"
                     aria-hidden="true"
@@ -786,7 +648,6 @@ export const GridChallengeGame: React.FC<GridChallengeGameProps> = ({
                     </span>
                     <div className="flex-1 w-0 border-l-2 border-dashed border-[#00897B]/50" />
                   </div>
-
                   <DotMatrixCard
                     matrix={currentQuestion.rightMatrix}
                     label="Right Pattern"
@@ -801,16 +662,13 @@ export const GridChallengeGame: React.FC<GridChallengeGameProps> = ({
                     accent="teal"
                     compact
                   />
-
                   <div
                     className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 mb-5 ${
                       currentQuestion.operator === '+'
                         ? 'bg-[#E0F2F1] text-[#00695C] border border-[#80CBC4]'
                         : 'bg-[#FEF7E0] text-[#B06000] border border-[#FDD663]'
                     }`}
-                    aria-label={
-                      currentQuestion.operator === '+' ? 'Plus' : 'Minus'
-                    }
+                    aria-label={currentQuestion.operator === '+' ? 'Plus' : 'Minus'}
                   >
                     {currentQuestion.operator === '+' ? (
                       <Plus className="w-5 h-5 stroke-[2.5]" aria-hidden="true" />
@@ -818,21 +676,18 @@ export const GridChallengeGame: React.FC<GridChallengeGameProps> = ({
                       <Minus className="w-5 h-5 stroke-[2.5]" aria-hidden="true" />
                     )}
                   </div>
-
                   <DotMatrixCard
                     matrix={currentQuestion.matrixB}
                     label="Matrix B"
                     accent="teal"
                     compact
                   />
-
                   <div
                     className="text-2xl font-bold font-mono text-[#5F6368] px-1 mb-5"
                     aria-hidden="true"
                   >
                     =
                   </div>
-
                   <DotMatrixCard
                     matrix={currentQuestion.matrixC}
                     label="Result C"
@@ -842,7 +697,6 @@ export const GridChallengeGame: React.FC<GridChallengeGameProps> = ({
                 </div>
               )}
 
-              {/* Answer Controls */}
               <div className="mt-7 w-full max-w-[460px] grid grid-cols-2 gap-3.5">
                 <button
                   type="button"
@@ -857,9 +711,7 @@ export const GridChallengeGame: React.FC<GridChallengeGameProps> = ({
                   }`}
                 >
                   <Check className="w-4 h-4 stroke-[2.5]" aria-hidden="true" />
-                  <span>
-                    {currentQuestion.mode === 'symmetry' ? 'Symmetrical' : 'Valid'}
-                  </span>
+                  <span>{currentQuestion.mode === 'symmetry' ? 'Symmetrical' : 'Valid'}</span>
                 </button>
 
                 <button
@@ -881,14 +733,11 @@ export const GridChallengeGame: React.FC<GridChallengeGameProps> = ({
                 </button>
               </div>
 
-              {/* Brief Non-Blocking Feedback or Keyboard Hint */}
               <div className="mt-4 h-6 flex items-center justify-center">
                 {validationFeedback ? (
                   <div
                     className={`inline-flex items-center gap-1.5 text-xs font-semibold ${
-                      validationFeedback.pickedCorrect
-                        ? 'text-[#1E8E3E]'
-                        : 'text-[#D93025]'
+                      validationFeedback.pickedCorrect ? 'text-[#1E8E3E]' : 'text-[#D93025]'
                     }`}
                   >
                     {validationFeedback.pickedCorrect ? (
@@ -935,9 +784,7 @@ export const GridChallengeGame: React.FC<GridChallengeGameProps> = ({
               </p>
             </div>
 
-            {/* Identical Locked Square Constellation Plot */}
             <div className="w-full max-w-[400px] aspect-square bg-white border border-[#DADCE0] rounded-2xl shadow-[0_1px_2px_rgba(60,64,67,0.08),0_10px_28px_rgba(60,64,67,0.06)] relative overflow-hidden">
-              {/* Subtle spatial reference hairlines */}
               <div
                 className="absolute inset-0 pointer-events-none"
                 aria-hidden="true"
@@ -948,7 +795,6 @@ export const GridChallengeGame: React.FC<GridChallengeGameProps> = ({
                 }}
               />
 
-              {/* Subtle dashed path linking selected dots in order */}
               {selectedSequence.length >= 2 && (
                 <svg
                   className="absolute inset-0 w-full h-full pointer-events-none"
@@ -991,10 +837,7 @@ export const GridChallengeGame: React.FC<GridChallengeGameProps> = ({
                         ? 'w-11 h-11 sm:w-12 sm:h-12 bg-[#1A73E8] border-2 border-[#1557B0] text-white text-sm sm:text-base shadow-[0_0_0_5px_rgba(26,115,232,0.18)] scale-105 z-10'
                         : 'w-10 h-10 sm:w-11 sm:h-11 bg-[#ECEFF3] hover:bg-[#E8F0FE] border-2 border-[#9AA0A6] hover:border-[#1A73E8] text-transparent z-0'
                     }`}
-                    style={{
-                      left: `${dot.x * 100}%`,
-                      top: `${dot.y * 100}%`,
-                    }}
+                    style={{ left: `${dot.x * 100}%`, top: `${dot.y * 100}%` }}
                   >
                     {isSelected ? orderIdx + 1 : ''}
                   </button>
@@ -1002,7 +845,6 @@ export const GridChallengeGame: React.FC<GridChallengeGameProps> = ({
               })}
             </div>
 
-            {/* Action Bar */}
             <div className="w-full max-w-[400px] mt-5 flex items-center justify-between gap-2.5">
               <div className="flex items-center gap-2">
                 <button
@@ -1044,10 +886,8 @@ export const GridChallengeGame: React.FC<GridChallengeGameProps> = ({
         {/* PHASE 4: INSTANT ROUND REVIEW */}
         {phase === 'ROUND_REVIEW' && currentRoundResult && (
           <div className="w-full max-w-[860px] bg-white border border-[#DADCE0] rounded-2xl shadow-[0_1px_2px_rgba(60,64,67,0.08),0_10px_28px_rgba(60,64,67,0.06)] overflow-hidden grid grid-cols-1 md:grid-cols-12">
-            {/* Left: Visual Sequence Comparison Map */}
             <div className="md:col-span-6 p-6 sm:p-7 bg-[#F8F9FA] border-b md:border-b-0 md:border-r border-[#E8EAED] flex flex-col items-center justify-center">
               <div className="w-full max-w-[320px] aspect-square bg-white border border-[#DADCE0] rounded-2xl relative overflow-hidden">
-                {/* Expected sequence path */}
                 <svg
                   className="absolute inset-0 w-full h-full pointer-events-none"
                   viewBox="0 0 100 100"
@@ -1105,10 +945,7 @@ export const GridChallengeGame: React.FC<GridChallengeGameProps> = ({
                     <div
                       key={dot.id}
                       className={`absolute -translate-x-1/2 -translate-y-1/2 rounded-full flex items-center justify-center font-mono tabular-nums text-xs font-bold ${styleClass}`}
-                      style={{
-                        left: `${dot.x * 100}%`,
-                        top: `${dot.y * 100}%`,
-                      }}
+                      style={{ left: `${dot.x * 100}%`, top: `${dot.y * 100}%` }}
                     >
                       {label}
                     </div>
@@ -1116,7 +953,6 @@ export const GridChallengeGame: React.FC<GridChallengeGameProps> = ({
                 })}
               </div>
 
-              {/* Clean unboxed legend */}
               <div className="mt-4 flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 text-[11px] text-[#5F6368]">
                 <span className="inline-flex items-center gap-1.5">
                   <span className="w-2.5 h-2.5 rounded-full bg-[#1E8E3E]" />
@@ -1133,7 +969,6 @@ export const GridChallengeGame: React.FC<GridChallengeGameProps> = ({
               </div>
             </div>
 
-            {/* Right: Round Score Breakdown & Next Round Action */}
             <div className="md:col-span-6 p-6 sm:p-8 flex flex-col justify-between gap-6">
               <div>
                 <div className="flex items-center gap-2 text-xs text-[#5F6368]">
@@ -1143,20 +978,16 @@ export const GridChallengeGame: React.FC<GridChallengeGameProps> = ({
                 </div>
 
                 <h2 className="mt-1.5 text-2xl font-bold tracking-tight text-[#202124]">
-                  {currentRoundResult.passedBenchmark
-                    ? 'Round Complete'
-                    : 'Round Recorded'}
+                  {currentRoundResult.passedBenchmark ? 'Round Complete' : 'Round Recorded'}
                 </h2>
 
                 <div className="mt-2 inline-flex items-center gap-1.5 text-xs font-semibold">
                   {currentRoundResult.passedBenchmark ? (
                     <>
-                      <CheckCircle2
-                        className="w-4 h-4 text-[#1E8E3E]"
-                        aria-hidden="true"
-                      />
+                      <CheckCircle2 className="w-4 h-4 text-[#1E8E3E]" aria-hidden="true" />
                       <span className="text-[#1E8E3E]">
-                        Benchmark met ({currentRoundResult.combinedPct}% ≥ {PASS_BENCHMARK_PCT}%) · Stepping up
+                        Benchmark met ({currentRoundResult.combinedPct}% ≥ {PASS_BENCHMARK_PCT}%) ·
+                        Stepping up
                       </span>
                     </>
                   ) : (
@@ -1169,7 +1000,6 @@ export const GridChallengeGame: React.FC<GridChallengeGameProps> = ({
                   )}
                 </div>
 
-                {/* Clean 3-Metric Breakdown */}
                 <div className="mt-6 space-y-3 border-t border-[#F1F3F4] pt-5">
                   <div className="flex items-center justify-between text-sm">
                     <span className="text-[#5F6368]">Sequence Recall (60% weight)</span>
@@ -1187,15 +1017,13 @@ export const GridChallengeGame: React.FC<GridChallengeGameProps> = ({
                       (40% net)
                     </span>
                     <span className="font-mono tabular-nums font-semibold text-[#202124]">
-                      {currentRoundResult.validationCorrect}✓/{currentRoundResult.validationWrong}✗ ·{' '}
-                      {currentRoundResult.validationPct}%
+                      {currentRoundResult.validationCorrect}✓/{currentRoundResult.validationWrong}✗
+                      · {currentRoundResult.validationPct}%
                     </span>
                   </div>
 
                   <div className="pt-3 border-t border-[#F1F3F4] flex items-center justify-between">
-                    <span className="text-sm font-semibold text-[#202124]">
-                      Points Earned
-                    </span>
+                    <span className="text-sm font-semibold text-[#202124]">Points Earned</span>
                     <span className="font-mono tabular-nums text-lg font-bold text-[#00897B]">
                       +{currentRoundResult.pointsEarned} / {currentRoundResult.maxRoundPoints} pts
                     </span>
@@ -1229,210 +1057,123 @@ export const GridChallengeGame: React.FC<GridChallengeGameProps> = ({
         )}
       </main>
 
-      {/* PAUSE MODAL */}
       {isPaused && phase !== 'SUMMARY' && (
-        <div
-          className="fixed inset-0 z-50 bg-[#202124]/55 backdrop-blur-[2px] flex items-center justify-center p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="grid-pause-title"
-        >
-          <div className="w-full max-w-[400px] bg-white border border-[#DADCE0] rounded-2xl shadow-xl p-7">
-            <h2
-              id="grid-pause-title"
-              className="text-xl font-bold tracking-tight text-[#202124]"
-            >
-              Session Paused
-            </h2>
-            <p className="mt-2 text-sm text-[#5F6368] leading-relaxed">
-              Your 5-minute sprint timer and current memory sequence are safely paused at Round{' '}
-              {roundNumber}.
-            </p>
-
-            <div className="mt-6 flex flex-col gap-2.5">
-              <button
-                type="button"
-                onClick={() => setIsPaused(false)}
-                className="w-full h-11 px-5 rounded-xl bg-[#1A73E8] hover:bg-[#1765CC] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap"
-              >
-                <Play className="w-4 h-4 fill-current" aria-hidden="true" />
-                <span>Resume Assessment</span>
-              </button>
-              <button
-                type="button"
-                onClick={startFreshSession}
-                className="w-full h-11 px-5 rounded-xl bg-white hover:bg-[#F1F3F4] border border-[#DADCE0] text-sm font-medium text-[#3C4043] inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap"
-              >
-                <RotateCcw className="w-4 h-4 text-[#5F6368]" aria-hidden="true" />
-                <span>Restart Run</span>
-              </button>
-              <button
-                type="button"
-                onClick={onBackToHub}
-                className="w-full h-11 px-5 rounded-xl bg-white hover:bg-[#F1F3F4] text-sm font-medium text-[#5F6368] transition-colors whitespace-nowrap"
-              >
-                Return to Games Hub
-              </button>
-            </div>
-          </div>
-        </div>
+        <SprintPauseModal
+          titleId="grid-pause-title"
+          contextLine={`Round ${roundNumber} · ${roundData.config.cycles} Dots · ${modeHumanLabel}`}
+          title="Session Paused"
+          description={`Your 5-minute sprint timer and current memory sequence are safely paused at Round ${roundNumber}.`}
+          resumeLabel="Resume Assessment"
+          restartLabel="Restart Run"
+          onResume={() => setIsPaused(false)}
+          onRestart={startFreshSession}
+          onBackToHub={onBackToHub}
+        />
       )}
 
-      {/* FINAL SESSION SUMMARY MODAL */}
       {phase === 'SUMMARY' && (
-        <div
-          className="fixed inset-0 z-50 bg-[#202124]/60 backdrop-blur-[2px] flex items-center justify-center p-4 overflow-y-auto"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="grid-summary-title"
-        >
-          <div className="w-full max-w-[540px] bg-white border border-[#DADCE0] rounded-2xl shadow-2xl p-7 sm:p-8 my-auto">
-            <div className="flex items-start justify-between gap-4">
-              <div>
-                <div className="text-xs text-[#5F6368]">
-                  5-minute adaptive sprint complete · {summaryStats.completed}{' '}
-                  {summaryStats.completed === 1 ? 'round' : 'rounds'} finished
-                </div>
-                <h2
-                  id="grid-summary-title"
-                  className="mt-1 text-2xl font-bold tracking-tight text-[#202124]"
-                >
-                  Grid Challenge Summary
-                </h2>
-              </div>
-              <div className="w-11 h-11 rounded-xl bg-[#E0F2F1] text-[#00897B] flex items-center justify-center shrink-0">
-                <Trophy className="w-5 h-5" aria-hidden="true" />
-              </div>
-            </div>
-
-            {isNewBest && (
-              <div className="mt-3 text-xs font-semibold text-[#1E8E3E] inline-flex items-center gap-1.5">
-                <Award className="w-4 h-4" aria-hidden="true" />
-                <span>New personal best saved to {account.email}</span>
-              </div>
-            )}
-
-            {/* Top Headline Stats */}
-            <div className="mt-6 grid grid-cols-2 sm:grid-cols-4 gap-3">
-              <div className="p-3.5 rounded-xl bg-[#F8F9FA] border border-[#E8EAED]">
-                <div className="text-[11px] text-[#5F6368]">Score</div>
-                <div className="mt-1 text-xl font-bold font-mono tabular-nums text-[#202124]">
-                  {totalScore}
-                  <span className="text-xs font-normal text-[#5F6368]">/100</span>
-                </div>
-                <div className={`mt-0.5 text-[11px] font-semibold ${getCapabilityBand(totalScore).colorClass}`}>
-                  {getCapabilityBand(totalScore).label}
-                </div>
-              </div>
-              <div className="p-3.5 rounded-xl bg-[#F8F9FA] border border-[#E8EAED]">
-                <div className="text-[11px] text-[#5F6368]">Checks</div>
-                <div className="mt-1 text-xl font-bold font-mono tabular-nums text-[#00897B]">
+        <SprintSummaryModal
+          titleId="grid-summary-title"
+          title="Grid Challenge Summary"
+          subtitle={`5-minute adaptive sprint · ${summaryStats.completed} ${
+            summaryStats.completed === 1 ? 'round' : 'rounds'
+          } finished`}
+          score={totalScore}
+          isNewBest={isNewBest}
+          gameStats={account.games.grid}
+          kpis={[
+            {
+              label: 'Checks',
+              value: (
+                <>
                   {summaryStats.totalValRight}✓
-                  <span className="text-sm font-normal text-[#D93025]">/{summaryStats.totalValWrong}✗</span>
-                </div>
+                  <span className="text-sm font-normal text-[#D93025]">
+                    /{summaryStats.totalValWrong}✗
+                  </span>
+                </>
+              ),
+              valueClassName: 'mt-1 text-2xl font-bold font-mono tabular-nums text-[#00897B]',
+            },
+            {
+              label: 'Exact Recall',
+              value: `${summaryStats.overallRecallPct}%`,
+              valueClassName: 'mt-1 text-2xl font-bold font-mono tabular-nums text-[#1A73E8]',
+            },
+            {
+              label: 'Peak Span',
+              value: summaryStats.peakDots > 0 ? `${summaryStats.peakDots} Dots` : '—',
+              valueClassName: 'mt-1 text-lg font-bold font-mono tabular-nums text-[#202124] leading-8',
+            },
+          ]}
+          extraContent={
+            <>
+              <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[#5F6368] font-mono tabular-nums">
+                <span>
+                  Symmetry:{' '}
+                  <strong className="text-[#202124]">
+                    {summaryStats.symPct !== null ? `${summaryStats.symPct}%` : '—'}
+                  </strong>
+                </span>
+                <span aria-hidden="true">·</span>
+                <span>
+                  Matrix +/-:{' '}
+                  <strong className="text-[#202124]">
+                    {summaryStats.arithPct !== null ? `${summaryStats.arithPct}%` : '—'}
+                  </strong>
+                </span>
+                <span aria-hidden="true">·</span>
+                <span>
+                  Benchmarks met:{' '}
+                  <strong className="text-[#202124]">
+                    {summaryStats.passedCount}/{summaryStats.completed}
+                  </strong>
+                </span>
               </div>
-              <div className="p-3.5 rounded-xl bg-[#F8F9FA] border border-[#E8EAED]">
-                <div className="text-[11px] text-[#5F6368]">Exact Recall</div>
-                <div className="mt-1 text-xl font-bold font-mono tabular-nums text-[#1A73E8]">
-                  {summaryStats.overallRecallPct}%
-                </div>
-              </div>
-              <div className="p-3.5 rounded-xl bg-[#F8F9FA] border border-[#E8EAED]">
-                <div className="text-[11px] text-[#5F6368]">Peak Span</div>
-                <div className="mt-1 text-xl font-bold font-mono tabular-nums text-[#202124]">
-                  {summaryStats.peakDots > 0 ? `${summaryStats.peakDots} Dots` : '—'}
-                </div>
-              </div>
-            </div>
 
-            {/* Symmetry vs Matrix Arithmetic Split */}
-            <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[#5F6368] font-mono tabular-nums">
-              <span>
-                Symmetry:{' '}
-                <strong className="text-[#202124]">
-                  {summaryStats.symPct !== null ? `${summaryStats.symPct}%` : '—'}
-                </strong>
-              </span>
-              <span aria-hidden="true">·</span>
-              <span>
-                Matrix +/-:{' '}
-                <strong className="text-[#202124]">
-                  {summaryStats.arithPct !== null ? `${summaryStats.arithPct}%` : '—'}
-                </strong>
-              </span>
-              <span aria-hidden="true">·</span>
-              <span>
-                Benchmarks met:{' '}
-                <strong className="text-[#202124]">
-                  {summaryStats.passedCount}/{summaryStats.completed}
-                </strong>
-              </span>
-            </div>
-
-            {/* Per-Round Table */}
-            {roundResults.length > 0 && (
-              <div className="mt-5 border-t border-[#E8EAED] pt-4">
-                <div className="text-xs font-semibold text-[#202124] mb-2.5">
-                  Round-by-Round Breakdown
-                </div>
-                <div className="space-y-1.5">
-                  {roundResults.map((r) => (
-                    <div
-                      key={r.round}
-                      className="flex items-center justify-between text-xs py-1.5 px-3 rounded-lg bg-[#F8F9FA]"
-                    >
-                      <div className="flex items-center gap-2 text-[#3C4043]">
-                        <span className="font-mono tabular-nums font-semibold text-[#202124]">
-                          R{r.round}
-                        </span>
-                        <span className="text-[#5F6368]">
-                          {r.validationMode === 'symmetry'
-                            ? 'Mirror Symmetry'
-                            : 'Matrix +/−'}
-                        </span>
+              {roundResults.length > 0 && (
+                <div className="mt-4 border-t border-[#E8EAED] pt-4">
+                  <div className="text-xs font-semibold text-[#202124] mb-2">
+                    Round-by-Round Breakdown
+                  </div>
+                  <div className="space-y-1.5 max-h-40 overflow-y-auto">
+                    {roundResults.map((r) => (
+                      <div
+                        key={r.round}
+                        className="flex items-center justify-between text-xs py-1.5 px-3 rounded-lg bg-[#F8F9FA]"
+                      >
+                        <div className="flex items-center gap-2 text-[#3C4043]">
+                          <span className="font-mono tabular-nums font-semibold text-[#202124]">
+                            R{r.round}
+                          </span>
+                          <span className="text-[#5F6368]">
+                            {r.validationMode === 'symmetry' ? 'Mirror Symmetry' : 'Matrix +/−'}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-3 font-mono tabular-nums">
+                          <span className="text-[#5F6368]">
+                            Recall {r.exactMatches}/{r.totalTargets}
+                          </span>
+                          <span className="text-[#5F6368]">
+                            Check {r.validationCorrect}/{r.totalValidations}
+                          </span>
+                          <span
+                            className={`font-semibold w-10 text-right ${
+                              r.passedBenchmark ? 'text-[#1E8E3E]' : 'text-[#B06000]'
+                            }`}
+                          >
+                            {r.combinedPct}%
+                          </span>
+                        </div>
                       </div>
-                      <div className="flex items-center gap-3 font-mono tabular-nums">
-                        <span className="text-[#5F6368]">
-                          Recall {r.exactMatches}/{r.totalTargets}
-                        </span>
-                        <span className="text-[#5F6368]">
-                          Check {r.validationCorrect}/{r.totalValidations}
-                        </span>
-                        <span
-                          className={`font-semibold w-10 text-right ${
-                            r.passedBenchmark ? 'text-[#1E8E3E]' : 'text-[#B06000]'
-                          }`}
-                        >
-                          {r.combinedPct}%
-                        </span>
-                      </div>
-                    </div>
-                  ))}
+                    ))}
+                  </div>
                 </div>
-              </div>
-            )}
-
-            {/* Primary Actions */}
-            <div className="mt-6 flex flex-col sm:flex-row items-center gap-3">
-              <button
-                type="button"
-                onClick={startFreshSession}
-                className="w-full sm:flex-1 h-11 px-5 rounded-xl bg-[#1A73E8] hover:bg-[#1765CC] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap"
-              >
-                <RotateCcw className="w-4 h-4" aria-hidden="true" />
-                <span>Play Again</span>
-              </button>
-              <button
-                type="button"
-                onClick={onBackToHub}
-                className="w-full sm:flex-1 h-11 px-5 rounded-xl bg-white hover:bg-[#F1F3F4] border border-[#DADCE0] text-sm font-medium text-[#3C4043] inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap"
-              >
-                <LayoutGrid className="w-4 h-4 text-[#5F6368]" aria-hidden="true" />
-                <span>Back to Games Hub</span>
-              </button>
-            </div>
-          </div>
-        </div>
+              )}
+            </>
+          }
+          onPlayAgain={startFreshSession}
+          onBackToHub={onBackToHub}
+        />
       )}
     </div>
   );
