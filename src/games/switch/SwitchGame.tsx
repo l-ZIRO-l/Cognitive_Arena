@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Check, CheckCircle2, ChevronDown, Lock, XCircle } from 'lucide-react';
 import {
   HudAccuracySlot,
@@ -47,10 +47,10 @@ export const SwitchGame: React.FC<GameRuntimeProps> = ({
   const getTierForPuzzle = useCallback((p: { difficulty: SwitchDifficulty }) => p.difficulty, []);
   const getTierLabel = useCallback((t: SwitchDifficulty) => SWITCH_DIFFICULTY_META[t].label, []);
 
-  const [selections, setSelections] = useState<Record<number, number | null>>({});
+  const resetSelectionsRef = useRef<(nextPuzzle: SwitchPuzzle) => void>(() => {});
 
   const handlePuzzleLoaded = useCallback((nextPuzzle: SwitchPuzzle) => {
-    setSelections(initSelectionsForPuzzle(nextPuzzle));
+    resetSelectionsRef.current(nextPuzzle);
   }, []);
 
   const {
@@ -81,10 +81,12 @@ export const SwitchGame: React.FC<GameRuntimeProps> = ({
     onPuzzleLoaded: handlePuzzleLoaded,
   });
 
-  // Sync initial puzzle selections on first mount
-  useEffect(() => {
-    setSelections(initSelectionsForPuzzle(puzzle));
-  }, [puzzle]);
+  const [selections, setSelections] = useState<Record<number, number | null>>(() =>
+    initSelectionsForPuzzle(puzzle)
+  );
+  resetSelectionsRef.current = (nextPuzzle: SwitchPuzzle) => {
+    setSelections(initSelectionsForPuzzle(nextPuzzle));
+  };
 
   const handleSelectOption = useCallback(
     (layerIndex: number, optionIdx: number) => {

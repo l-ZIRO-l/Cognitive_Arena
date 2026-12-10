@@ -96,7 +96,6 @@ export interface GridRoundResult {
   maxRoundPoints: number;
 }
 
-export const TOTAL_GRID_ROUNDS = 5;
 export const MIN_GRID_SPAN_LEVEL = 1;
 export const MAX_GRID_SPAN_LEVEL = 5;
 export const TOTAL_GRID_TIME_SEC = GRID_SPRINT_SECONDS; // 5 minutes

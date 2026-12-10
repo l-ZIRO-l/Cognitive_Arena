@@ -276,6 +276,7 @@ export const GridChallengeGame: React.FC<GameRuntimeProps> = ({
     setRoundResults([]);
     setCurrentRoundResult(null);
     setTotalScore(0);
+    latestRunStateRef.current = { results: [], score: 0 };
     resetTimer(TOTAL_GRID_TIME_SEC);
     setIsPaused(false);
     setIsNewBest(false);
@@ -383,10 +384,14 @@ export const GridChallengeGame: React.FC<GameRuntimeProps> = ({
       5
     );
 
+    const nextResults = [...latestRunStateRef.current.results, result];
+    const nextScore = clampNormalizedScore(latestRunStateRef.current.score + result.pointsEarned);
+    latestRunStateRef.current = { results: nextResults, score: nextScore };
+
     setPendingNextSpan(diffUpdate.subLevel);
     setCurrentRoundResult(result);
-    setRoundResults((prev) => [...prev, result]);
-    setTotalScore((prev) => clampNormalizedScore(prev + result.pointsEarned));
+    setRoundResults(nextResults);
+    setTotalScore(nextScore);
     setPhase('ROUND_REVIEW');
   }, [phase, isPaused, selectedSequence, roundData, roundValidationCorrect]);
 

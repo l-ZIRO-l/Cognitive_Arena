@@ -61,6 +61,7 @@ export function useLogicSprint<K extends LogicSprintGameId, TFeedbackExtra = Rec
 }: UseLogicSprintOptions<K>) {
   const sessionRef = useRef(createGameSession(gameId, account.email));
   const questionStartRef = useRef<number>(Date.now());
+  const pauseStartedAtRef = useRef<number | null>(null);
   const advanceTimerRef = useRef<number | null>(null);
   const finishedRef = useRef<boolean>(false);
   const onPuzzleLoadedRef = useRef(onPuzzleLoaded);
@@ -147,11 +148,33 @@ export function useLogicSprint<K extends LogicSprintGameId, TFeedbackExtra = Rec
   });
 
   const togglePause = useCallback(() => {
-    setPhase((prev) => (prev === 'PLAYING' ? 'PAUSED' : prev === 'PAUSED' ? 'PLAYING' : prev));
+    setPhase((prev) => {
+      if (prev === 'PLAYING') {
+        pauseStartedAtRef.current = Date.now();
+        return 'PAUSED';
+      }
+      if (prev === 'PAUSED') {
+        if (pauseStartedAtRef.current !== null) {
+          questionStartRef.current += Math.max(0, Date.now() - pauseStartedAtRef.current);
+          pauseStartedAtRef.current = null;
+        }
+        return 'PLAYING';
+      }
+      return prev;
+    });
   }, []);
 
   const resume = useCallback(() => {
-    setPhase((prev) => (prev === 'PAUSED' ? 'PLAYING' : prev));
+    setPhase((prev) => {
+      if (prev === 'PAUSED') {
+        if (pauseStartedAtRef.current !== null) {
+          questionStartRef.current += Math.max(0, Date.now() - pauseStartedAtRef.current);
+          pauseStartedAtRef.current = null;
+        }
+        return 'PLAYING';
+      }
+      return prev;
+    });
   }, []);
 
   usePauseShortcut(phase === 'SUMMARY', togglePause);
@@ -166,6 +189,7 @@ export function useLogicSprint<K extends LogicSprintGameId, TFeedbackExtra = Rec
       peakDifficulty: null,
     };
     sessionRef.current.reset();
+    pauseStartedAtRef.current = null;
     questionStartRef.current = Date.now();
     const first = sessionRef.current.drawNext();
     setQuestionNum(1);
@@ -240,6 +264,7 @@ export function useLogicSprint<K extends LogicSprintGameId, TFeedbackExtra = Rec
         setDifficulty(diffResult.tier);
         setPuzzle(nextPuzzle);
         setFeedback(null);
+        pauseStartedAtRef.current = null;
         questionStartRef.current = Date.now();
         onPuzzleLoadedRef.current?.(nextPuzzle);
         setPhase('PLAYING');

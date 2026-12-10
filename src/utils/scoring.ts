@@ -45,31 +45,6 @@ export const ADAPTIVE_POINTS_BY_TIER: Record<StandardDifficulty, number> = {
 export const ADAPTIVE_WRONG_PENALTY = -1;
 export const ADAPTIVE_TARGET_NET_POINTS = 90;
 
-export const ADAPTIVE_PROMOTE_STREAK: Record<'easy' | 'medium', number> = {
-  easy: 3,
-  medium: 4,
-};
-
-export function stepAdaptiveDifficulty(
-  current: StandardDifficulty,
-  wasCorrect: boolean,
-  consecutiveCorrectAtTier: number
-): { next: StandardDifficulty; nextStreak: number } {
-  if (!wasCorrect) {
-    const down: StandardDifficulty = current === 'hard' ? 'medium' : 'easy';
-    return { next: down, nextStreak: 0 };
-  }
-
-  const streak = consecutiveCorrectAtTier + 1;
-  if (current === 'easy' && streak >= ADAPTIVE_PROMOTE_STREAK.easy) {
-    return { next: 'medium', nextStreak: 0 };
-  }
-  if (current === 'medium' && streak >= ADAPTIVE_PROMOTE_STREAK.medium) {
-    return { next: 'hard', nextStreak: 0 };
-  }
-  return { next: current, nextStreak: streak };
-}
-
 export interface AdaptiveSprintEvaluation {
   score: number;
   accuracyPct: number;
@@ -118,6 +93,46 @@ export function computeChanceCorrectedPct(correct: number, total: number): numbe
   const wrong = total - clampedCorrect;
   const net = Math.max(0, clampedCorrect - wrong);
   return Math.round((net / total) * 100);
+}
+
+/** Motion Challenge skip evaluation rules (exclusive to Motion) */
+export const MOTION_SKIP_PENALTY = -1;
+export const MOTION_SKIP_COOLDOWN_SEC = 10;
+
+export interface MotionSprintEvaluation {
+  score: number;
+  rawPoints: number;
+  completionRatePct: number;
+  attempted: number;
+}
+
+/**
+ * Computes the strict completion-rate-gated 0–100 score for Motion Challenge:
+ * - Each skipped board applies -1 pt to rawPoints (floored at 0) and counts as attempted.
+ * - Final score = round(min(100, rawPoints) * (levelsCleared / (levelsCleared + levelsSkipped))).
+ * - Zero skips yields 100% of capped rawPoints; excessive skipping strictly scales down the score.
+ */
+export function computeMotionEvaluation(
+  rawPoints: number,
+  levelsCleared: number,
+  levelsSkipped: number
+): MotionSprintEvaluation {
+  const safeCleared = Math.max(0, Math.floor(levelsCleared));
+  const safeSkipped = Math.max(0, Math.floor(levelsSkipped));
+  const attempted = safeCleared + safeSkipped;
+  const cappedRaw = Math.max(0, Math.min(MAX_NORMALIZED_SCORE, Math.round(rawPoints)));
+
+  if (attempted === 0) {
+    return { score: 0, rawPoints: cappedRaw, completionRatePct: 0, attempted: 0 };
+  }
+
+  const completionRate = safeCleared / attempted;
+  return {
+    score: clampNormalizedScore(cappedRaw * completionRate),
+    rawPoints: cappedRaw,
+    completionRatePct: Math.round(completionRate * 100),
+    attempted,
+  };
 }
 
 export interface CapabilityBand {

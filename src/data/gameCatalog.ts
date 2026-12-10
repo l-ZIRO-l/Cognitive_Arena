@@ -24,9 +24,9 @@ export const GAME_CATALOG: GameCatalogEntry[] = [
       'Each completed level increases grid size and introduces tougher multi-square Tetris shapes.',
     ],
     scoringRules: [
-      'Normalized 0–100 score: Easy up to 5 pts · Medium up to 7 pts · Hard up to 8 pts',
-      'Full 150-puzzle bank (50 Easy, 50 Medium, 50 Hard) shuffled fresh every run',
-      'Use Undo or Reset Level anytime without ending your timed run',
+      'Completion-gated 0–100 score: Easy up to 5 pts · Medium up to 7 pts · Hard up to 8 pts',
+      'Skip Level unlocks after 10s (−1 pt, steps difficulty down); Final Score = rawPoints × Completion Rate',
+      '150 verified puzzles (50 Easy, 50 Medium, 50 Hard) with Undo & Reset anytime',
     ],
     accentColor: '#E37400',
   },
