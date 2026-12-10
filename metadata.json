@@ -1,0 +1,6 @@
+{
+  "name": "Motion Challenge",
+  "description": "A sleek spatial puzzle game where players sign in with their email and guide a ball into the hole by sliding 1- to 4-square Tetris-shaped blocks under a 4-minute timer.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
