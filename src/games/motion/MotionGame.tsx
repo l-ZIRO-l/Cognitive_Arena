@@ -33,8 +33,9 @@ import {
   MOTION_SKIP_COOLDOWN_SEC,
   MOTION_SKIP_PENALTY,
 } from '../../utils/scoring';
+import { submitGameRun } from '../../utils/api';
 import { soundEngine } from '../../utils/sound';
-import { recordGameRun } from '../../utils/storage';
+import { applyRunOptimistically } from '../../utils/storage';
 import { LevelClearBanner } from './LevelClearBanner';
 import { PuzzleBoard } from './PuzzleBoard';
 
@@ -175,21 +176,48 @@ export const MotionGame: React.FC<GameRuntimeProps> = ({
 
     const finalEval = computeMotionEvaluation(finalRaw, finalCleared, finalSkipped);
     const peakLevel = finalCleared + 1;
-    const { account: updated, isNewBest: brokeRecord } = recordGameRun(account.email, 'motion', {
-      score: finalEval.score,
-      milestone: `Level ${peakLevel}`,
-      milestoneRank: peakLevel,
-      prevMilestoneRankFn: parseMotionLevelRank,
-      primaryMetricLabel: 'Levels',
-      primaryMetricValue:
-        finalSkipped > 0 ? `${finalCleared} (${finalSkipped} skip)` : String(finalCleared),
-      secondaryMetricLabel: 'Moves',
-      secondaryMetricValue: String(finalMoves),
-    });
-    onAccountUpdated(updated);
+    const milestone = `Level ${peakLevel}`;
+    const primaryMetricLabel = 'Levels';
+    const primaryMetricValue =
+      finalSkipped > 0 ? `${finalCleared} (${finalSkipped} skip)` : String(finalCleared);
+    const secondaryMetricLabel = 'Moves';
+    const secondaryMetricValue = String(finalMoves);
+
+    const { account: optimistic, isNewBest: brokeRecord } = applyRunOptimistically(
+      account,
+      'motion',
+      {
+        score: finalEval.score,
+        milestone,
+        milestoneRank: peakLevel,
+        prevMilestoneRankFn: parseMotionLevelRank,
+        primaryMetricLabel,
+        primaryMetricValue,
+        secondaryMetricLabel,
+        secondaryMetricValue,
+      }
+    );
+    onAccountUpdated(optimistic);
     setIsNewBest(brokeRecord);
     setPhase('GAME_OVER');
-  }, [account.email, clearManagedTimers, clearScoreFeedbackTimer, onAccountUpdated]);
+
+    void submitGameRun({
+      gameId: 'motion',
+      score: finalEval.score,
+      milestone,
+      primaryMetricLabel,
+      primaryMetricValue,
+      secondaryMetricLabel,
+      secondaryMetricValue,
+    })
+      .then((res) => {
+        onAccountUpdated(res.profile);
+        setIsNewBest(res.isNewBest);
+      })
+      .catch(() => {
+        // Optimistic summary remains displayed if network is temporarily unreachable
+      });
+  }, [account, clearManagedTimers, clearScoreFeedbackTimer, onAccountUpdated]);
 
   const { timeLeftSec, resetTimer } = useSprintTimer({
     durationSec: CHALLENGE_DURATION_SEC,

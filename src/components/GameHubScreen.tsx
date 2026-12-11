@@ -1,18 +1,21 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import gsap from 'gsap';
-import { ArrowRight, LogOut, Shuffle } from 'lucide-react';
+import { ArrowRight, Building2, LogOut, ShieldCheck, Shuffle } from 'lucide-react';
 import { GAME_CATALOG } from '../data/gameCatalog';
-import type { GameId, ThemeMode, UserAccountProfile } from '../types/platform';
+import type { AuthSessionUser, GameId, ThemeMode, UserAccountProfile } from '../types/platform';
 import { KineticGamePreview } from './KineticGamePreview';
 import { BrandLogo, ThemeToggleButton } from './primitives';
 
 interface GameHubScreenProps {
   account: UserAccountProfile;
+  authUser?: AuthSessionUser | null;
   theme: ThemeMode;
   onToggleTheme: () => void;
   onBackToLanding: () => void;
   onSelectGame: (gameId: GameId) => void;
-  onSwitchAccount: () => void;
+  onOpenOwnerConsole?: () => void;
+  onOpenOrgPortal?: () => void;
+  onSignOut: () => void;
 }
 
 type HubFilter = 'all' | 'spatial' | 'logic';
@@ -94,14 +97,28 @@ const FILTER_TABS: { id: HubFilter; label: string }[] = [
 ];
 
 
+function formatRoleContext(authUser?: AuthSessionUser | null): string | null {
+  if (!authUser) return null;
+  if (authUser.role === 'owner') return 'Owner';
+  if (authUser.role === 'org_admin') {
+    return authUser.orgName ? `${authUser.orgName} · Admin` : 'Org Admin';
+  }
+  if (authUser.role === 'demo') return 'Demo Trial';
+  return authUser.orgName ?? 'Member';
+}
+
 export const GameHubScreen: React.FC<GameHubScreenProps> = ({
   account,
+  authUser,
   theme,
   onToggleTheme,
   onBackToLanding,
   onSelectGame,
-  onSwitchAccount,
+  onOpenOwnerConsole,
+  onOpenOrgPortal,
+  onSignOut,
 }) => {
+  const roleContext = formatRoleContext(authUser);
   const [filter, setFilter] = useState<HubFilter>('all');
   const [activeId, setActiveId] = useState<GameId>('motion');
   const [isShuffling, setIsShuffling] = useState(false);
@@ -323,7 +340,15 @@ export const GameHubScreen: React.FC<GameHubScreenProps> = ({
           </button>
 
           <div className="hidden md:flex items-center gap-2.5 text-xs text-[#5F6368] dark:text-[#9AA0A6] min-w-0">
-            <span className="truncate max-w-[240px]">{account.email}</span>
+            <span className="truncate max-w-[220px] text-[#202124] dark:text-[#E8EAED] font-medium">
+              {authUser?.name || account.email}
+            </span>
+            {roleContext && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="truncate max-w-[180px]">{roleContext}</span>
+              </>
+            )}
             <span aria-hidden="true">·</span>
             <span className="font-mono tabular-nums whitespace-nowrap">
               {totalRuns} {totalRuns === 1 ? 'session' : 'sessions'}
@@ -331,14 +356,34 @@ export const GameHubScreen: React.FC<GameHubScreenProps> = ({
           </div>
 
           <div className="flex items-center gap-2.5 shrink-0">
+            {onOpenOwnerConsole && (
+              <button
+                type="button"
+                onClick={onOpenOwnerConsole}
+                className="h-9 px-3.5 rounded-full bg-gradient-to-r from-[#0F9D58] to-[#16A34A] hover:brightness-105 text-white text-xs font-semibold inline-flex items-center gap-1.5 shadow-[0_6px_16px_rgba(15,157,88,0.28)] transition-all whitespace-nowrap shrink-0"
+              >
+                <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Owner Console</span>
+              </button>
+            )}
+            {onOpenOrgPortal && (
+              <button
+                type="button"
+                onClick={onOpenOrgPortal}
+                className="h-9 px-3.5 rounded-full bg-gradient-to-r from-[#0F9D58] to-[#16A34A] hover:brightness-105 text-white text-xs font-semibold inline-flex items-center gap-1.5 shadow-[0_6px_16px_rgba(15,157,88,0.28)] transition-all whitespace-nowrap shrink-0"
+              >
+                <Building2 className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Org Portal</span>
+              </button>
+            )}
             <ThemeToggleButton theme={theme} onToggleTheme={onToggleTheme} />
             <button
               type="button"
-              onClick={onSwitchAccount}
+              onClick={onSignOut}
               className="h-9 px-3.5 rounded-xl border border-[#DADCE0] dark:border-white/14 bg-white dark:bg-white/[0.05] hover:bg-[#F8F9FA] dark:hover:bg-white/[0.10] text-xs font-medium text-[#3C4043] dark:text-[#E8EAED] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
             >
               <LogOut className="w-3.5 h-3.5 text-[#5F6368] dark:text-[#9AA0A6]" aria-hidden="true" />
-              <span>Switch</span>
+              <span>Sign Out</span>
             </button>
           </div>
         </div>

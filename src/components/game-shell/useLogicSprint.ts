@@ -12,8 +12,9 @@ import {
   LOGIC_SPRINT_SECONDS,
   type StandardDifficulty,
 } from '../../utils/scoring';
+import { submitGameRun } from '../../utils/api';
 import { soundEngine } from '../../utils/sound';
-import { recordGameRun } from '../../utils/storage';
+import { applyRunOptimistically } from '../../utils/storage';
 import { usePauseShortcut, useSprintTimer } from './useSprintTimer';
 
 export type LogicSprintGameId = 'deductive' | 'inductive' | 'switch';
@@ -64,7 +65,15 @@ export function useLogicSprint<K extends LogicSprintGameId, TFeedbackExtra = Rec
   const pauseStartedAtRef = useRef<number | null>(null);
   const advanceTimerRef = useRef<number | null>(null);
   const finishedRef = useRef<boolean>(false);
+  const isMountedRef = useRef<boolean>(true);
   const onPuzzleLoadedRef = useRef(onPuzzleLoaded);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     onPuzzleLoadedRef.current = onPuzzleLoaded;
@@ -118,22 +127,47 @@ export function useLogicSprint<K extends LogicSprintGameId, TFeedbackExtra = Rec
     } = latestMetricsRef.current;
 
     const evalResult = computeAccuracyGatedScore(finalNet, finalCorrect, finalWrong);
-    const { account: updated, isNewBest: broke } = recordGameRun(account.email, gameId, {
+    const milestone = formatMilestone(finalPeak);
+    const primaryMetricLabel = 'Accuracy';
+    const primaryMetricValue = `${evalResult.accuracyPct}% (${finalCorrect}✓/${finalWrong}✗)`;
+    const secondaryMetricLabel = 'Peak';
+    const secondaryMetricValue = finalPeak ? getTierLabel(finalPeak) : 'None';
+
+    const { account: optimistic, isNewBest: broke } = applyRunOptimistically(account, gameId, {
       score: evalResult.score,
-      milestone: formatMilestone(finalPeak),
+      milestone,
       milestoneRank: difficultyToRank(finalPeak),
       prevMilestoneRankFn: parseTierMilestoneRank,
-      primaryMetricLabel: 'Accuracy',
-      primaryMetricValue: `${evalResult.accuracyPct}% (${finalCorrect}✓/${finalWrong}✗)`,
-      secondaryMetricLabel: 'Peak',
-      secondaryMetricValue: finalPeak ? getTierLabel(finalPeak) : 'None',
+      primaryMetricLabel,
+      primaryMetricValue,
+      secondaryMetricLabel,
+      secondaryMetricValue,
     });
 
-    onAccountUpdated(updated);
+    onAccountUpdated(optimistic);
     setIsNewBest(broke);
     setPhase('SUMMARY');
+
+    void submitGameRun({
+      gameId,
+      score: evalResult.score,
+      milestone,
+      primaryMetricLabel,
+      primaryMetricValue,
+      secondaryMetricLabel,
+      secondaryMetricValue,
+    })
+      .then((res) => {
+        onAccountUpdated(res.profile);
+        if (isMountedRef.current) {
+          setIsNewBest(res.isNewBest);
+        }
+      })
+      .catch(() => {
+        // Optimistic summary remains displayed if network is temporarily unreachable
+      });
   }, [
-    account.email,
+    account,
     clearAdvanceTimer,
     formatMilestone,
     gameId,

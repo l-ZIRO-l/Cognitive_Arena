@@ -31,9 +31,10 @@ import {
   type GridRoundData,
   type GridRoundResult,
 } from '../../engine/gameAdapters';
+import { submitGameRun } from '../../utils/api';
 import { clampNormalizedScore } from '../../utils/scoring';
 import { soundEngine } from '../../utils/sound';
-import { recordGameRun } from '../../utils/storage';
+import { applyRunOptimistically } from '../../utils/storage';
 
 type GridPhase = 'FLASH' | 'VALIDATE' | 'RECALL' | 'ROUND_REVIEW' | 'SUMMARY';
 
@@ -201,19 +202,42 @@ export const GridChallengeGame: React.FC<GameRuntimeProps> = ({
         ? `${peakDots} Dots · ${completedCount} ${completedCount === 1 ? 'rd' : 'rds'}`
         : `${completedCount} ${completedCount === 1 ? 'Round' : 'Rounds'}`;
 
-    const { account: updated, isNewBest: best } = recordGameRun(account.email, 'grid', {
-      score: clampNormalizedScore(finalScore),
+    const finalClampedScore = clampNormalizedScore(finalScore);
+    const primaryMetricLabel = 'Checks';
+    const primaryMetricValue = `${totalValRight}✓/${totalValWrong}✗`;
+    const secondaryMetricLabel = 'Recall';
+    const secondaryMetricValue = `${recallPct}%`;
+
+    const { account: optimistic, isNewBest: best } = applyRunOptimistically(account, 'grid', {
+      score: finalClampedScore,
       milestone: milestoneLabel,
       milestoneRank: peakDots,
       prevMilestoneRankFn: parseMilestoneRank,
-      primaryMetricLabel: 'Checks',
-      primaryMetricValue: `${totalValRight}✓/${totalValWrong}✗`,
-      secondaryMetricLabel: 'Recall',
-      secondaryMetricValue: `${recallPct}%`,
+      primaryMetricLabel,
+      primaryMetricValue,
+      secondaryMetricLabel,
+      secondaryMetricValue,
     });
     setIsNewBest(best);
-    onAccountUpdated(updated);
-  }, [account.email, clearFeedbackTimer, onAccountUpdated]);
+    onAccountUpdated(optimistic);
+
+    void submitGameRun({
+      gameId: 'grid',
+      score: finalClampedScore,
+      milestone: milestoneLabel,
+      primaryMetricLabel,
+      primaryMetricValue,
+      secondaryMetricLabel,
+      secondaryMetricValue,
+    })
+      .then((res) => {
+        onAccountUpdated(res.profile);
+        setIsNewBest(res.isNewBest);
+      })
+      .catch(() => {
+        // Optimistic summary remains displayed if network is temporarily unreachable
+      });
+  }, [account, clearFeedbackTimer, onAccountUpdated]);
 
   const { timeLeftSec, resetTimer } = useSprintTimer({
     durationSec: TOTAL_GRID_TIME_SEC,

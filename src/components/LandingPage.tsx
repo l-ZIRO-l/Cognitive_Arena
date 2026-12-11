@@ -1,10 +1,11 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import gsap from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
-import { ArrowRight, Check } from 'lucide-react';
+import { ArrowRight, Check, Loader2 } from 'lucide-react';
 import { GAME_CATALOG } from '../data/gameCatalog';
 import type { GameId, ThemeMode, UserAccountProfile } from '../types/platform';
-import { isValidEmail, normalizeEmail } from '../utils/storage';
+import { ApiError, submitDemoInquiry } from '../utils/api';
+import { isValidEmail } from '../utils/storage';
 import { AdaptivePlaygroundBand } from './AdaptivePlaygroundBand';
 import { ChallengeSpotlightShowcase } from './ChallengeSpotlightShowcase';
 import { BrandLogo, SwitchShape, ThemeToggleButton } from './primitives';
@@ -17,7 +18,6 @@ interface LandingPageProps {
   onToggleTheme: () => void;
   onLaunchArena: () => void;
   onSelectChallenge: (gameId: GameId) => void;
-  onQuickEmailLogin: (email: string) => void;
 }
 
 const TYPING_PHRASES = [
@@ -90,15 +90,15 @@ const MagneticButton: React.FC<{
     const el = ref.current;
     if (!el || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     const rect = el.getBoundingClientRect();
-    const dx = ((e.clientX - rect.left) / rect.width - 0.5) * 10;
-    const dy = ((e.clientY - rect.top) / rect.height - 0.5) * 8;
-    gsap.to(el, { x: dx, y: dy, duration: 0.28, ease: 'power2.out' });
+    const dx = Math.round(((e.clientX - rect.left) / rect.width - 0.5) * 8);
+    const dy = Math.round(((e.clientY - rect.top) / rect.height - 0.5) * 6);
+    gsap.to(el, { x: dx, y: dy, duration: 0.24, ease: 'power2.out', force3D: false, overwrite: 'auto' });
   }, []);
 
   const handlePointerLeave = useCallback(() => {
     const el = ref.current;
     if (!el) return;
-    gsap.to(el, { x: 0, y: 0, duration: 0.45, ease: 'elastic.out(1, 0.5)' });
+    gsap.to(el, { x: 0, y: 0, duration: 0.4, ease: 'power3.out', force3D: false, overwrite: 'auto' });
   }, []);
 
   if (href) {
@@ -135,36 +135,19 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   onToggleTheme,
   onLaunchArena,
   onSelectChallenge,
-  onQuickEmailLogin,
 }) => {
   const pageRef = useRef<HTMLDivElement | null>(null);
-  const heroStageRef = useRef<HTMLDivElement | null>(null);
-  const [quickEmail, setQuickEmail] = useState(account?.email ?? '');
-  const [emailError, setEmailError] = useState<string | null>(null);
+
+  // Sleek footer Direct Inquiry form state
+  const [inquiryName, setInquiryName] = useState('');
+  const [inquiryEmail, setInquiryEmail] = useState('');
+  const [inquiryPhone, setInquiryPhone] = useState('');
+  const [inquiryDescription, setInquiryDescription] = useState('');
+  const [inquiryError, setInquiryError] = useState<string | null>(null);
+  const [isSendingInquiry, setIsSendingInquiry] = useState(false);
+  const [inquirySentEmail, setInquirySentEmail] = useState<string | null>(null);
 
   const typedLine = useTypewriter(TYPING_PHRASES);
-
-  // Subtle depth parallax on the 4 ChronoTask-style floating hero widgets
-  const handleHeroPointerMove = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
-    const stage = heroStageRef.current;
-    if (!stage || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-    const rect = stage.getBoundingClientRect();
-    const nx = (e.clientX - rect.left) / rect.width - 0.5;
-    const ny = (e.clientY - rect.top) / rect.height - 0.5;
-
-    gsap.to('.hero-float-tl', { x: nx * -18, y: ny * -14, duration: 0.65, ease: 'power2.out', overwrite: 'auto' });
-    gsap.to('.hero-float-tr', { x: nx * 20, y: ny * -14, duration: 0.65, ease: 'power2.out', overwrite: 'auto' });
-    gsap.to('.hero-float-bl', { x: nx * -16, y: ny * 16, duration: 0.65, ease: 'power2.out', overwrite: 'auto' });
-    gsap.to('.hero-float-br', { x: nx * 18, y: ny * 16, duration: 0.65, ease: 'power2.out', overwrite: 'auto' });
-    gsap.to('.hero-center-badge', { x: nx * 8, y: ny * 8, duration: 0.55, ease: 'power2.out', overwrite: 'auto' });
-  }, []);
-
-  const handleHeroPointerLeave = useCallback(() => {
-    gsap.to(
-      ['.hero-float-tl', '.hero-float-tr', '.hero-float-bl', '.hero-float-br', '.hero-center-badge'],
-      { x: 0, y: 0, duration: 0.7, ease: 'power3.out', overwrite: 'auto' }
-    );
-  }, []);
 
   // Master GSAP + ScrollTrigger choreography
   useEffect(() => {
@@ -295,21 +278,55 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     return () => ctx.revert();
   }, []);
 
-  const handleQuickSubmit = (e: React.FormEvent) => {
+  const handleInquirySubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const cleaned = normalizeEmail(quickEmail);
-    if (!isValidEmail(cleaned)) {
-      setEmailError('Enter a valid email address.');
+    const name = inquiryName.trim();
+    const email = inquiryEmail.trim();
+    const phone = inquiryPhone.trim();
+    const description = inquiryDescription.trim();
+
+    if (name.length < 2) {
+      setInquiryError('Please enter your name.');
       return;
     }
-    setEmailError(null);
-    onQuickEmailLogin(cleaned);
+    if (!isValidEmail(email)) {
+      setInquiryError('Please enter a valid email address.');
+      return;
+    }
+    if (description.length < 10) {
+      setInquiryError('Add a short description (at least 10 characters).');
+      return;
+    }
+
+    setInquiryError(null);
+    setIsSendingInquiry(true);
+    try {
+      await submitDemoInquiry({
+        name,
+        email,
+        phone: phone || undefined,
+        description,
+      });
+      setInquirySentEmail(email);
+      setInquiryName('');
+      setInquiryEmail('');
+      setInquiryPhone('');
+      setInquiryDescription('');
+    } catch (err) {
+      setInquiryError(
+        err instanceof ApiError
+          ? err.message
+          : 'Unable to send inquiry right now. Please try again.'
+      );
+    } finally {
+      setIsSendingInquiry(false);
+    }
   };
 
   return (
     <div
       ref={pageRef}
-      className="min-h-screen w-full bg-white dark:bg-[#1A1A1A] text-[#111315] dark:text-[#F1F3F4] transition-colors duration-300"
+      className="min-h-screen w-full bg-white dark:bg-[#1A1A1A] text-[#111315] dark:text-[#F1F3F4]"
     >
       {/* Razor-thin GSAP scroll-scrubbed progress bar */}
       <div
@@ -349,10 +366,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               Mechanics
             </a>
             <a
-              href="#site-footer"
+              href="#contact"
               className="hover:text-[#111315] dark:hover:text-white transition-colors whitespace-nowrap shrink-0"
             >
-              Directory
+              Request Demo
             </a>
           </nav>
 
@@ -373,12 +390,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         id="top"
         className="relative w-full bg-gradient-to-b from-white via-white to-[#F8F9FA] dark:from-[#1A1A1A] dark:via-[#1A1A1A] dark:to-[#1F1F1F] px-4 sm:px-6 lg:px-10 pt-2 pb-14"
       >
-        <div
-          ref={heroStageRef}
-          onPointerMove={handleHeroPointerMove}
-          onPointerLeave={handleHeroPointerLeave}
-          className="relative w-full max-w-[2000px] mx-auto min-h-[640px] lg:min-h-[calc(100dvh-92px)] lg:max-h-[920px] rounded-[28px] border border-[#E8EAED] dark:border-white/[0.11] bg-[#FAFAFB] dark:bg-[#222222] overflow-hidden flex items-center justify-center px-6 py-24 shadow-[0_1px_3px_rgba(17,19,21,0.03)]"
-        >
+        <div className="relative w-full max-w-[2000px] mx-auto min-h-[640px] lg:min-h-[calc(100dvh-92px)] lg:max-h-[920px] rounded-[28px] border border-[#E8EAED] dark:border-white/[0.11] bg-[#FAFAFB] dark:bg-[#222222] overflow-hidden flex items-center justify-center px-6 py-24 shadow-[0_1px_3px_rgba(17,19,21,0.03)]">
           {/* Crisp Architectural Micro Dot-Grid Pattern */}
           <div
             aria-hidden="true"
@@ -392,13 +404,17 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             }}
           />
 
-          {/* Soft radial light bloom at center so headline pops with zero visual noise */}
+          {/* Soft radial light bloom at center (pure radial-gradient — zero GPU blur pass) */}
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute inset-0 flex items-center justify-center"
-          >
-            <div className="w-[min(720px,90vw)] h-[380px] rounded-full bg-white/85 dark:bg-[#222222]/85 blur-3xl" />
-          </div>
+            className="pointer-events-none absolute inset-0"
+            style={{
+              background:
+                theme === 'dark'
+                  ? 'radial-gradient(ellipse 460px 260px at 50% 50%, rgba(34,34,34,0.92) 0%, rgba(34,34,34,0) 100%)'
+                  : 'radial-gradient(ellipse 460px 260px at 50% 50%, rgba(255,255,255,0.94) 0%, rgba(255,255,255,0) 100%)',
+            }}
+          />
 
           {/* Seamless bottom gradient feather inside the rounded stage */}
           <div
@@ -414,8 +430,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             className="hero-float-tl hidden lg:block absolute top-14 left-10 xl:left-16 2xl:left-28 z-10 text-left focus-visible:outline-none group"
           >
             <div className="hero-bob-slow relative w-[205px] -rotate-6 group-hover:-rotate-3 transition-transform duration-300">
-              {/* Subtle translucent backing card */}
-              <div className="absolute -bottom-10 left-5 w-[160px] h-[120px] rounded-2xl bg-white/75 dark:bg-white/[0.06] border border-[#E8EAED] dark:border-white/10 backdrop-blur-sm rotate-12 shadow-sm" />
+              {/* Subtle backing card */}
+              <div className="absolute -bottom-10 left-5 w-[160px] h-[120px] rounded-2xl bg-white/90 dark:bg-[#2C2C2C] border border-[#E8EAED] dark:border-white/10 rotate-12 shadow-sm" />
 
               {/* Tactile yellow sticky note */}
               <div className="relative rounded-md bg-[#FFF3A1] dark:bg-[#FDE272] text-[#202124] p-5 pt-6 shadow-[0_14px_30px_rgba(17,19,21,0.10)]">
@@ -442,8 +458,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             className="hero-float-tr hidden lg:block absolute top-12 right-10 xl:right-16 2xl:right-28 z-10 text-left focus-visible:outline-none group"
           >
             <div className="hero-bob-slow relative w-[235px] rotate-6 group-hover:rotate-3 transition-transform duration-300">
-              {/* Tilted Glass Session Folder Card */}
-              <div className="ml-8 rounded-2xl bg-white/92 dark:bg-[#282828]/95 border border-[#E8EAED] dark:border-white/12 backdrop-blur-md p-4 shadow-[0_16px_34px_rgba(17,19,21,0.09)]">
+              {/* Tilted Session Folder Card */}
+              <div className="ml-8 rounded-2xl bg-white dark:bg-[#282828] border border-[#E8EAED] dark:border-white/12 p-4 shadow-[0_16px_34px_rgba(17,19,21,0.09)]">
                 <div className="text-[11px] font-semibold text-[#111315] dark:text-white">
                   Active Run
                 </div>
@@ -488,7 +504,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             aria-label="Open Switch Challenge"
             className="hero-float-bl hidden lg:block absolute bottom-10 left-10 xl:left-16 2xl:left-28 z-10 text-left focus-visible:outline-none group"
           >
-            <div className="w-[248px] -rotate-3 group-hover:-rotate-1 transition-transform duration-300 rounded-2xl bg-white/95 dark:bg-[#282828]/95 border border-[#E8EAED] dark:border-white/12 backdrop-blur-md p-4 pb-5 shadow-[0_18px_38px_rgba(17,19,21,0.09)]">
+            <div className="w-[248px] -rotate-3 group-hover:-rotate-1 transition-transform duration-300 rounded-2xl bg-white dark:bg-[#282828] border border-[#E8EAED] dark:border-white/12 p-4 pb-5 shadow-[0_18px_38px_rgba(17,19,21,0.09)]">
               <div className="text-xs font-semibold text-[#111315] dark:text-white mb-3">
                 Live progress
               </div>
@@ -537,7 +553,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             aria-label="Explore all 5 live games"
             className="hero-float-br hidden lg:block absolute bottom-10 right-10 xl:right-16 2xl:right-28 z-10 text-left focus-visible:outline-none group"
           >
-            <div className="w-[242px] rotate-3 group-hover:rotate-1 transition-transform duration-300 rounded-2xl bg-white/95 dark:bg-[#282828]/95 border border-[#E8EAED] dark:border-white/12 backdrop-blur-md p-4 pb-6 shadow-[0_18px_38px_rgba(17,19,21,0.09)]">
+            <div className="w-[242px] rotate-3 group-hover:rotate-1 transition-transform duration-300 rounded-2xl bg-white dark:bg-[#282828] border border-[#E8EAED] dark:border-white/12 p-4 pb-6 shadow-[0_18px_38px_rgba(17,19,21,0.09)]">
               <div className="text-xs font-semibold text-[#111315] dark:text-white mb-4">
                 5 Live Modules
               </div>
@@ -597,7 +613,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 onClick={onLaunchArena}
                 className="h-12 px-7 rounded-xl bg-[#1A73E8] hover:bg-[#1565D8] active:bg-[#1255B8] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 shadow-[0_10px_24px_rgba(26,115,232,0.28)] transition-colors whitespace-nowrap"
               >
-                <span>{account ? 'Open Games Hub' : 'Start training free'}</span>
+                <span>{account ? 'Open Games Hub' : 'Sign in to play'}</span>
                 <ArrowRight className="w-4 h-4" aria-hidden="true" />
               </MagneticButton>
 
@@ -642,66 +658,164 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       {/* FULL-VIEWPORT MONUMENTAL EDITORIAL FOOTER */}
       <footer
         id="site-footer"
-        className="relative w-full min-h-[100dvh] flex flex-col border-t border-[#E8EAED] dark:border-white/[0.08] bg-gradient-to-b from-white via-[#F9FAFB] to-white dark:from-[#1A1A1A] dark:via-[#202020] dark:to-[#1A1A1A] pt-24 sm:pt-28 lg:pt-32 pb-8 sm:pb-10 px-4 sm:px-6 lg:px-10 overflow-hidden"
+        className="relative w-full min-h-[calc(100dvh-4rem)] scroll-mt-16 flex flex-col border-t border-[#E8EAED] dark:border-white/[0.08] bg-gradient-to-b from-white via-[#F9FAFB] to-white dark:from-[#1A1A1A] dark:via-[#202020] dark:to-[#1A1A1A] pt-10 sm:pt-12 lg:pt-14 pb-6 sm:pb-7 px-4 sm:px-6 lg:px-10 overflow-hidden"
       >
-        <div className="w-full max-w-[2000px] mx-auto flex-1 flex flex-col justify-between gap-12 lg:gap-16">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-12 lg:gap-8 items-start">
-            <div className="lg:col-span-5 max-w-[400px]">
-              <h2 className="text-[26px] sm:text-[32px] font-bold tracking-[-0.03em] leading-[1.08] text-[#111315] dark:text-white">
-                Join the Cognitive
-                <br />
-                Arena movement
-              </h2>
+        <div className="w-full max-w-[2000px] mx-auto flex-1 flex flex-col justify-between gap-8 lg:gap-9">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-8 items-start">
+            <div id="contact" className="lg:col-span-5 max-w-[440px] scroll-mt-28">
+              <div className="inline-flex items-center gap-2 text-[11px] font-semibold tracking-[0.08em] uppercase text-[#1A73E8] dark:text-[#8AB4F8]">
+                <span className="w-2 h-2 rounded-full bg-[#1A73E8] dark:bg-[#8AB4F8]" aria-hidden="true" />
+                <span>Direct Inquiry</span>
+              </div>
 
-              {account ? (
-                <div className="mt-8">
+              {inquirySentEmail ? (
+                <div className="mt-5 space-y-4">
+                  <div className="inline-flex items-center gap-2 text-lg font-semibold tracking-tight text-[#111315] dark:text-white">
+                    <span className="w-6 h-6 rounded-full bg-[#E8F0FE] dark:bg-[#1A73E8]/25 text-[#1A73E8] dark:text-[#8AB4F8] flex items-center justify-center">
+                      <Check className="w-3.5 h-3.5 stroke-[2.6]" aria-hidden="true" />
+                    </span>
+                    <span>Inquiry received</span>
+                  </div>
+                  <p className="text-sm text-[#5F6368] dark:text-[#9AA0A6] leading-relaxed">
+                    Thanks for reaching out. Your demo request has been saved, and temporary
+                    access details will be shared with{' '}
+                    <span className="font-medium text-[#111315] dark:text-white">
+                      {inquirySentEmail}
+                    </span>
+                    .
+                  </p>
                   <button
                     type="button"
-                    onClick={onLaunchArena}
-                    className="group w-full pb-2.5 border-b-2 border-[#111315] dark:border-white flex items-center justify-between text-xs font-semibold tracking-wider text-[#111315] dark:text-white hover:text-[#1A73E8] dark:hover:text-[#8AB4F8] hover:border-[#1A73E8] dark:hover:border-[#8AB4F8] transition-colors"
+                    onClick={() => setInquirySentEmail(null)}
+                    className="text-xs font-semibold text-[#1A73E8] dark:text-[#8AB4F8] hover:underline underline-offset-4"
                   >
-                    <span className="truncate">{account.email}</span>
-                    <span className="inline-flex items-center gap-1 shrink-0 ml-3">
-                      <span>OPEN HUB</span>
-                      <ArrowRight
-                        className="w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5"
-                        aria-hidden="true"
-                      />
-                    </span>
+                    Send another inquiry
                   </button>
                 </div>
               ) : (
-                <form onSubmit={handleQuickSubmit} noValidate className="mt-8">
-                  <div className="flex items-center border-b-2 border-[#111315] dark:border-white/85 pb-2 focus-within:border-[#1A73E8] dark:focus-within:border-[#8AB4F8] transition-colors">
-                    <input
-                      type="email"
-                      value={quickEmail}
-                      onChange={(e) => {
-                        setQuickEmail(e.target.value);
-                        if (emailError) setEmailError(null);
-                      }}
-                      placeholder="Email address"
-                      aria-label="Email address"
-                      className="flex-1 bg-transparent text-sm text-[#111315] dark:text-white placeholder:text-[#80868B] focus:outline-none min-w-0"
-                    />
-                    <button
-                      type="submit"
-                      className="ml-3 text-xs font-bold tracking-wider text-[#111315] dark:text-white hover:text-[#1A73E8] dark:hover:text-[#8AB4F8] transition-colors whitespace-nowrap shrink-0"
+                <form onSubmit={handleInquirySubmit} noValidate className="mt-3.5 space-y-2.5">
+                  {/* Line 1: Hi, I'm [Name] */}
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <label
+                      htmlFor="footer-inquiry-name"
+                      className="text-[19px] sm:text-[21px] font-medium tracking-[-0.02em] text-[#111315] dark:text-white whitespace-nowrap"
                     >
-                      OK
-                    </button>
+                      Hi, I&apos;m
+                    </label>
+                    <input
+                      id="footer-inquiry-name"
+                      type="text"
+                      required
+                      maxLength={100}
+                      autoComplete="name"
+                      value={inquiryName}
+                      onChange={(e) => {
+                        setInquiryName(e.target.value);
+                        if (inquiryError) setInquiryError(null);
+                      }}
+                      placeholder="Name"
+                      className="h-10 w-[185px] sm:w-[210px] px-3.5 rounded-[9px] bg-[#F1F3F5] dark:bg-white/[0.08] border border-transparent focus:border-[#1A73E8] focus:bg-white dark:focus:bg-[#242424] text-sm text-[#111315] dark:text-white placeholder:text-[#8E95A0] dark:placeholder:text-[#7E8590] focus:outline-none focus:ring-3 focus:ring-[#1A73E8]/15 transition-[border-color,box-shadow] duration-150"
+                    />
                   </div>
-                  {emailError && (
-                    <p className="mt-2 text-xs text-[#D93025]" role="alert">
-                      {emailError}
+
+                  {/* Line 2: Reach me at [Email] */}
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <label
+                      htmlFor="footer-inquiry-email"
+                      className="text-[19px] sm:text-[21px] font-medium tracking-[-0.02em] text-[#111315] dark:text-white whitespace-nowrap"
+                    >
+                      Reach me at
+                    </label>
+                    <input
+                      id="footer-inquiry-email"
+                      type="email"
+                      required
+                      maxLength={160}
+                      autoComplete="email"
+                      value={inquiryEmail}
+                      onChange={(e) => {
+                        setInquiryEmail(e.target.value);
+                        if (inquiryError) setInquiryError(null);
+                      }}
+                      placeholder="Email"
+                      className="h-10 w-[195px] sm:w-[225px] px-3.5 rounded-[9px] bg-[#F1F3F5] dark:bg-white/[0.08] border border-transparent focus:border-[#1A73E8] focus:bg-white dark:focus:bg-[#242424] text-sm text-[#111315] dark:text-white placeholder:text-[#8E95A0] dark:placeholder:text-[#7E8590] focus:outline-none focus:ring-3 focus:ring-[#1A73E8]/15 transition-[border-color,box-shadow] duration-150"
+                    />
+                  </div>
+
+                  {/* Line 3: or [Number (optional)] */}
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <label
+                      htmlFor="footer-inquiry-phone"
+                      className="text-[19px] sm:text-[21px] font-medium tracking-[-0.02em] text-[#111315] dark:text-white whitespace-nowrap"
+                    >
+                      or
+                    </label>
+                    <input
+                      id="footer-inquiry-phone"
+                      type="tel"
+                      maxLength={30}
+                      autoComplete="tel"
+                      value={inquiryPhone}
+                      onChange={(e) => {
+                        setInquiryPhone(e.target.value);
+                        if (inquiryError) setInquiryError(null);
+                      }}
+                      placeholder="Number (optional)"
+                      className="h-10 w-[195px] sm:w-[220px] px-3.5 rounded-[9px] bg-[#F1F3F5] dark:bg-white/[0.08] border border-transparent focus:border-[#1A73E8] focus:bg-white dark:focus:bg-[#242424] text-sm text-[#111315] dark:text-white placeholder:text-[#8E95A0] dark:placeholder:text-[#7E8590] focus:outline-none focus:ring-3 focus:ring-[#1A73E8]/15 transition-[border-color,box-shadow] duration-150"
+                    />
+                  </div>
+
+                  {/* Line 4: Short description bar */}
+                  <div className="pt-0.5">
+                    <label htmlFor="footer-inquiry-desc" className="sr-only">
+                      Short description of what you need
+                    </label>
+                    <input
+                      id="footer-inquiry-desc"
+                      type="text"
+                      required
+                      maxLength={1500}
+                      value={inquiryDescription}
+                      onChange={(e) => {
+                        setInquiryDescription(e.target.value);
+                        if (inquiryError) setInquiryError(null);
+                      }}
+                      placeholder="Short description of what you need..."
+                      className="h-11 w-full max-w-[390px] px-3.5 rounded-[9px] bg-[#F1F3F5] dark:bg-white/[0.08] border border-transparent focus:border-[#1A73E8] focus:bg-white dark:focus:bg-[#242424] text-sm text-[#111315] dark:text-white placeholder:text-[#8E95A0] dark:placeholder:text-[#7E8590] focus:outline-none focus:ring-3 focus:ring-[#1A73E8]/15 transition-[border-color,box-shadow] duration-150"
+                    />
+                  </div>
+
+                  {inquiryError && (
+                    <p role="alert" className="text-xs text-[#D93025] dark:text-[#F28B82]">
+                      {inquiryError}
                     </p>
                   )}
+
+                  {/* Submit Button */}
+                  <div className="pt-1.5">
+                    <button
+                      type="submit"
+                      disabled={isSendingInquiry}
+                      className="group h-10 px-5 rounded-[10px] bg-[#1A73E8] hover:bg-[#1565D8] active:bg-[#1255B8] text-white text-[13px] font-semibold inline-flex items-center gap-2 shadow-[0_6px_16px_rgba(26,115,232,0.24)] transition-colors disabled:opacity-60 whitespace-nowrap"
+                    >
+                      {isSendingInquiry ? (
+                        <>
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                          <span>Sending...</span>
+                        </>
+                      ) : (
+                        <>
+                          <span>Send Inquiry</span>
+                          <ArrowRight
+                            className="w-3.5 h-3.5 transition-transform duration-200 group-hover:translate-x-0.5"
+                            aria-hidden="true"
+                          />
+                        </>
+                      )}
+                    </button>
+                  </div>
                 </form>
               )}
-
-              <div className="mt-4 inline-flex items-center gap-2 px-2.5 py-1 bg-[#FBBC04] text-[#111315] text-[11px] font-bold tracking-wide">
-                <span>5 ADAPTIVE GAMES · INSTANT ACCESS</span>
-              </div>
             </div>
 
             <div className="lg:col-span-6 lg:col-start-7 grid grid-cols-2 sm:grid-cols-3 gap-8 text-left">
@@ -754,6 +868,14 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     </a>
                   </li>
                   <li>
+                    <a
+                      href="#contact"
+                      className="hover:text-[#111315] dark:hover:text-white transition-colors"
+                    >
+                      Request a Demo
+                    </a>
+                  </li>
+                  <li>
                     <button
                       type="button"
                       onClick={onLaunchArena}
@@ -779,7 +901,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                       {theme === 'dark' ? 'Switch to Light' : 'Switch to Dark'}
                     </button>
                   </li>
-                  <li className="text-xs text-[#80868B] pt-1">Local Profiles</li>
+                  <li className="text-xs text-[#80868B] pt-1">Credential Access</li>
                   <li className="text-xs text-[#80868B]">Keyboard Ready</li>
                 </ul>
               </div>
@@ -787,16 +909,16 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           </div>
 
           {/* Monumental Full-Width Editorial Brand Wordmark */}
-          <div className="@container my-auto py-8 sm:py-12 overflow-hidden">
+          <div className="@container my-auto py-3 sm:py-4 overflow-hidden">
             <div
               className="gsap-footer-wordmark w-full text-center font-extrabold italic tracking-[-0.055em] leading-[0.88] text-[#111315] dark:text-white select-none whitespace-nowrap pr-[0.06em]"
-              style={{ fontSize: 'clamp(1.25rem, 11.3cqi, 13.5rem)' }}
+              style={{ fontSize: 'clamp(1.25rem, 10.6cqi, 11.5rem)' }}
             >
               COGNITIVE ARENA
             </div>
           </div>
 
-          <div className="pt-6 border-t border-[#E8EAED] dark:border-white/[0.08] flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-[#5F6368] dark:text-[#9AA0A6]">
+          <div className="pt-4 border-t border-[#E8EAED] dark:border-white/[0.08] flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-[#5F6368] dark:text-[#9AA0A6]">
             <div className="flex items-center gap-3 font-medium">
               <span>Spatial</span>
               <span aria-hidden="true">·</span>
